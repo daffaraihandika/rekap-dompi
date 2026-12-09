@@ -7,7 +7,7 @@ Fitur akun memakai Next.js, Supabase Auth, dan PostgreSQL. Antarmuka web memangg
 1. Gunakan Node.js 22 atau lebih baru. Buka folder proyek dan jalankan `npm ci`.
 2. Buat proyek Supabase yang kosong. Buka **SQL Editor**, lalu jalankan isi `supabase/migrations/20261209000000_create_profiles.sql` satu kali. Migrasi ini membuat tabel profil, aturan baca per pemilik, dan trigger yang mengisi profil saat pendaftaran.
 3. Salin `.env.example` ke `.env.local` dengan `Copy-Item .env.example .env.local`. Isi `SUPABASE_URL` dan `SUPABASE_PUBLISHABLE_KEY` dari dialog **Connect** proyek Supabase. Gunakan kunci **Publishable**. Biarkan `APP_URL=http://localhost:3000` untuk pengujian lokal.
-4. Di **Authentication → Sign In / Providers → Email**, aktifkan login email, pendaftaran, dan **Confirm email**. Untuk nilai minimum yang konsisten, atur panjang minimum kata sandi ke 12.
+4. Di **Authentication → Sign In / Providers → Email**, aktifkan login email, pendaftaran, dan **Confirm email**. Untuk nilai minimum yang konsisten, atur panjang minimum kata sandi ke 7.
 5. Di **Authentication → URL Configuration**, set **Site URL** ke nilai `APP_URL`. Pakai alamat yang sama saat membuka web, termasuk port.
 6. Di **Authentication → Email Templates**, ganti isi dua template berikut:
 

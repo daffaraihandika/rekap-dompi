@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CircleCheck, Eye, EyeOff, LoaderCircle } from "lucide-react";
 import { flows, type Flow } from "@/lib/auth/flows";
+import { MIN_PASSWORD_LENGTH } from "@/lib/auth/password-policy";
 
 type Errors = Record<string, string[] | undefined>;
 
@@ -47,7 +48,7 @@ function Field({ name, errors, currentPassword }: {
           </button>
         )}
       </div>
-      {hasHint && <p id="password-hint" className="hint">Minimal 12 karakter.</p>}
+      {hasHint && <p id="password-hint" className="hint">Minimal {MIN_PASSWORD_LENGTH} karakter.</p>}
       {errors?.length ? <p id={`${name}-error`} className="field-error">{errors[0]}</p> : null}
     </div>
   );
