@@ -1,0 +1,72 @@
+@import "tailwindcss";
+
+:root {
+  --surface: #f8f6ee;
+  --input: #fffdf7;
+  --ink: #182b25;
+  --muted: #4f655c;
+  --accent: #155744;
+  --accent-hover: #104233;
+  --line: #7b8c80;
+  --panel: #13352d;
+  --panel-light: #d5ead3;
+  --error: #922b24;
+}
+body { margin: 0; background: var(--surface); color: var(--ink); font: 16px/1.55 "Segoe UI", system-ui, sans-serif; }
+a { color: var(--accent); font-weight: 650; text-underline-offset: 4px; text-decoration: underline; }
+button:not(:disabled) { cursor: pointer; }
+:focus-visible { outline: 3px solid #24745f; outline-offset: 4px; }
+.auth-shell { display: grid; min-height: 100dvh; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+.brand-bar { grid-row: 1; padding: 22px 24px; }
+.wordmark { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink); min-height: 44px; font-weight: 750; letter-spacing: -.025em; }
+.brand-icon { display: grid; place-items: center; width: 37px; height: 37px; border-radius: 11px; color: white; background: var(--accent); }
+.brand-panel, .ledger-art { display: none; }
+.auth-main { grid-row: 2; display: grid; justify-items: center; align-content: start; padding: 28px 24px 48px; }
+.auth-content { width: min(100%, 420px); }
+h1 { font: 600 clamp(2.25rem, 5vw, 3.15rem)/1.05 Georgia, serif; letter-spacing: -.055em; margin: 0; text-wrap: balance; }
+.intro { color: var(--muted); margin-top: 14px; }
+.auth-form { display: grid; gap: 19px; margin-top: 28px; }
+.label-row { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: baseline; column-gap: 8px; font-size: .94rem; }
+.label-row label { font-weight: 680; }
+.input-wrap { position: relative; }
+input { display: block; margin-top: 6px; width: 100%; min-height: 49px; border: 1px solid var(--line); border-radius: 9px; background: var(--input); padding: 9px 12px; font-size: 1rem; }
+input[aria-invalid="true"] { border-color: var(--error); }
+.password-input { padding-right: 52px; }
+.reveal { position: absolute; inset: 2px 2px auto auto; display: grid; place-items: center; width: 45px; height: 45px; border-radius: 7px; color: var(--accent); }
+.primary-button { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 49px; border-radius: 9px; padding: 10px 16px; color: white; background: var(--accent); font-weight: 700; }
+.primary-button:hover:not(:disabled) { background: var(--accent-hover); }
+.primary-button:disabled { opacity: .7; cursor: wait; }
+.hint, .field-error { font-size: .9rem; margin-top: 6px; }
+.hint, .auth-footer { color: var(--muted); }
+.field-error, .notice-error { color: var(--error); }
+.notice-error, .completion { padding: 14px 16px; border: 1px solid currentColor; border-radius: 10px; overflow-wrap: anywhere; }
+.completion { margin-top: 24px; display: grid; justify-items: start; gap: 12px; color: var(--accent); }
+.auth-footer, .center-link { text-align: center; margin-top: 22px; }
+.account-details { display: grid; gap: 5px; }
+.account-details dt { font-weight: 700; }
+.account-details dd { color: var(--muted); overflow-wrap: anywhere; margin-bottom: 10px; }
+@media (min-width: 768px) {
+  .auth-shell { grid-template-columns: minmax(0, 35%) minmax(0, 1fr); }
+  .brand-bar { grid-column: 1; z-index: 1; padding: 30px; }
+  .wordmark { color: var(--panel-light); }
+  .brand-icon { background: var(--panel-light); color: var(--panel); }
+  .brand-panel { grid-area: 1 / 1 / 3; display: flex; flex-direction: column; justify-content: center; padding: 110px 30px 54px; background: var(--panel); color: var(--panel-light); }
+  .panel-copy p { font: 500 clamp(1.8rem, 4vw, 4.4rem)/1.03 Georgia, serif; letter-spacing: -.05em; text-wrap: balance; }
+  .panel-copy span { display: block; max-width: 28ch; margin-top: 18px; }
+  .auth-main { grid-area: 1 / 2 / 3; align-content: center; padding: 44px; }
+}
+@media (min-width: 1200px) {
+  .auth-shell { grid-template-columns: minmax(0, 47%) minmax(0, 1fr); }
+  .brand-bar { padding: 36px clamp(40px, 6vw, 96px); }
+  .brand-panel { padding: 105px clamp(40px, 6vw, 96px) 52px; }
+  .ledger-art { display: block; margin-top: 46px; width: min(100%, 340px); }
+  .ledger-sheet { display: grid; padding: 20px; gap: 10px; border-radius: 17px; background: var(--panel-light); color: var(--panel); box-shadow: 11px 11px 0 #326251; transform: rotate(-3deg); }
+  .ledger-sheet > div { display: flex; align-items: center; gap: 9px; font-size: .9rem; }
+  .ledger-sheet .ledger-heading { font-size: 1rem; font-weight: 700; margin-bottom: 7px; }
+  .ledger-sheet svg { width: 18px; height: 18px; flex: none; }
+  .ledger-sheet i { margin-left: auto; width: 18%; height: 7px; border-radius: 9px; background: #65927f; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .spinner { animation: spin 850ms linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+}
