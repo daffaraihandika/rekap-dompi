@@ -28,6 +28,25 @@ Fitur akun memakai Next.js, Supabase Auth, dan PostgreSQL. Antarmuka web memangg
 
 Jika proyek database dikelola dengan Supabase CLI, terapkan migrasi yang sama lewat `npx supabase link --project-ref REF_PROYEK` dan `npx supabase db push`. Pilih jalur SQL Editor atau CLI untuk migrasi awal agar migrasi tidak diterapkan dua kali.
 
+## Koneksi PostgreSQL untuk backend
+
+Di Supabase, buka **Connect** dan salin URI **Transaction pooler**. Isi `DATABASE_URL` pada `.env.local` dengan URI tersebut dan kata sandi database proyek. Enkode karakter khusus pada kata sandi sebagai URL. Gunakan TLS dengan `sslmode=verify-full`. Variabel ini khusus server.
+
+Untuk database yang sudah menjalankan migrasi sebelumnya, siapkan variabel tersebut dan terapkan migrasi `00005` saat berganti ke versi aplikasi ini. Migrasi menghapus RPC serta trigger aplikasi lama dan mempertahankan tabel, data, serta constraint. Backend memakai peran terbatas dengan RLS setelah mengautentikasi pengguna lewat Supabase Auth. Profil baru dibuat saat pengguna terverifikasi pertama kali mengakses API profil atau Beranda.
+
+## Onboarding dan Beranda
+
+Jika tabel profil sudah ada, jalankan migrasi berikut dari folder `supabase/migrations` secara berurutan di **SQL Editor**:
+
+1. `20261209000001_add_onboarding_completed_at_to_profiles.sql`
+2. `20261209000002_create_onboarding_finances.sql`
+3. `20261209000003_validate_onboarding_account_names.sql`
+4. `20261209000005_move_business_logic_to_nextjs.sql`
+
+Lewati migrasi yang sudah diterapkan. Untuk setup manual lewat SQL Editor, migrasi 00005 bisa langsung dijalankan setelah 00003, baik 00004 sudah diterapkan maupun belum. Jika menggunakan Supabase CLI, biarkan CLI menjalankan urutan migrasi yang tercatat. Proyek baru perlu menjalankan migrasi pembuatan profil terlebih dahulu. Setelah masuk, buka **Mulai mencatat**, **Impor dari Excel**, atau **Lewati dulu**.
+
+Impor mendukung tab dengan header di baris pertama `Item | Outflow | Via | Inflow | Via` dan baris tanggal di kolom Item. Nama akun diambil dari kolom Via. Periksa pratinjau sebelum menyimpan. Batasnya 2 MB dan 5.000 transaksi per file. File yang sama hanya disimpan sekali untuk tiap pengguna.
+
 ## REST API
 
 | Metode | Path | Input |
@@ -52,3 +71,28 @@ npm run lint
 npm run typecheck
 npm run build
 ```
+
+## Riwayat dan Portofolio
+
+Jalankan `20261210000006_investment_portfolio.sql` setelah `00005` sebelum memakai Riwayat dan Portofolio. Uji terlebih dahulu pada database salinan. Migrasi menandai transaksi lama dengan akun bernama Alokasi Investasi agar bisa ditinjau. Jalankan juga `20261210000007_manage_portfolio_assets.sql` untuk mengaktifkan pengarsipan dan hapus permanen aset.
+
+Buka **Riwayat** untuk mencatat atau memetakan rekening sumber dan aset tujuan dari transaksi impor. Buka **Portofolio** untuk membuat aset dan memasukkan nilai pada tanggal tertentu. Menyimpan nilai di tanggal yang sama memperbarui penilaian hari itu. Beranda menghitung alokasi dalam periode aktif sesuai tanggal mulai pada profil dan kas berdasarkan transaksi terkonfirmasi.
+
+## Sinkronisasi Google Sheets
+
+1. Jalankan migrasi `20261210000008_google_sheets_sync.sql` di Supabase setelah `00007`. Migrasi diperlukan sebelum menjalankan versi aplikasi ini karena penyimpanan transaksi memeriksa koneksi Sheets.
+2. Di Google Cloud, aktifkan Google Sheets API, Google Picker API, dan Google Drive API. Buat klien OAuth jenis **Web application** dan masukkan origin `APP_URL` serta redirect URI `APP_URL/api/v1/sheets/oauth`. Konfigurasikan layar persetujuan OAuth dan tambahkan akun Google sebagai pengguna uji jika aplikasi masih dalam mode pengujian. Buat API key untuk Picker. Pada pembatasan **Websites**, tambahkan origin aplikasi dengan akhiran `/*` dan `https://docs.google.com/*`. Pada **API restrictions**, pilih Google Picker API dan Google Drive API.
+3. Salin variabel `GOOGLE_*` dari `.env.example` ke `.env.local` dan ke konfigurasi server produksi. Isi nomor project Google Cloud, ID dan secret OAuth, serta API key Picker. Buat dua nilai acak yang berbeda dengan menjalankan perintah berikut dua kali. Isi hasil pertama sebagai `GOOGLE_TOKEN_ENCRYPTION_KEY` dan hasil kedua sebagai `GOOGLE_SHEETS_WORKER_SECRET`. Simpan kunci enkripsi yang sama selama kredensial masih digunakan.
+
+   ```sh
+   node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
+   ```
+
+4. Jadwalkan HTTP **POST** setiap menit ke `/api/internal/sheets` dengan header `Authorization: Bearer <GOOGLE_SHEETS_WORKER_SECRET>`. Untuk menguji satu putaran secara lokal, panggil endpoint yang sama pada `http://localhost:3000` memakai header tersebut. Endpoint hanya memproses pekerjaan yang jatuh tempo. Statusnya ada di **Akun saya → Google Sheets**.
+5. Pada salinan spreadsheet, pastikan setiap tab tujuan memiliki header `Item | Outflow | Via | Inflow | Via` di A1:E1. Tulis `DOMPI_RINGKASAN` di kolom F pada baris pertama ringkasan. Jika tab tanpa ringkasan, gunakan baris kosong setelah blok transaksi. Siapkan satu tab templat dengan header, format, rumus ringkasan, dan penanda yang sama. Biarkan area transaksi A:E sebelum penanda kosong di tab itu.
+6. Impor XLSX di Beranda, lalu buka **Hubungkan Google Sheets**, beri izin edit pada file asal lewat Picker, pilih tab templat, dan pasangkan tab lama ke tanggal awal periode. Hari awal periode juga menjadi pengaturan rekap pada profil. Periksa pratinjau, tautkan kecocokan otomatis, pasangkan baris yang ambigu secara manual, lalu aktifkan koneksi. Penautan memakai transaksi yang sudah ada di Dompi. Baris sumber berformula di area transaksi dilewati agar penulisan tidak menimpa rumus.
+7. Uji catat, edit tanggal ke periode lain, dan hapus di salinan file. Pastikan tab periode baru disalin dari templat dan total yang bergantung pada area transaksi ikut menghitung baris yang disisipkan. Untuk alokasi investasi, tab bulanan menerima nominal sebagai outflow dan akun sumber di Via. Detail aset tujuan tersedia di Riwayat Dompi.
+
+Jika sel transaksi di Google Sheets telah diubah manual, buka pratinjau dan konfirmasikan kembali pasangan sebelum meneruskan perubahan dari Dompi. Jika Google mencabut akses, lakukan **Otorisasi ulang Google** lalu **Coba lagi**. Memutus koneksi menghapus kredensial lokal dan antrean Dompi. Untuk mencabut persetujuan di Google juga, gunakan pengaturan akses pihak ketiga akun Google.
+
+Untuk mulai ulang setelah impor yang keliru, jalankan migrasi `20261211000009_grant_finance_reset.sql` setelah `00008`. Di bagian bawah Beranda, pilih **Hapus semua data keuangan**. Reset menghapus transaksi, akun keuangan, aset dan penilaian, serta riwayat impor milik pengguna yang sedang masuk. Setelah impor ulang, periksa kembali pasangan baris sebelum mengaktifkan sinkronisasi Google Sheets.
