@@ -4,6 +4,7 @@ import { authenticatedApi } from "@/lib/auth/guard";
 import { withUserDatabase } from "@/lib/db";
 import { lockFinance } from "@/lib/finance/accounts";
 import { listAssets } from "@/lib/finance/portfolio";
+import { saveFinanceTransaction } from "@/lib/finance/transactions";
 import { enqueueSheetTransaction } from "@/lib/sheets/store";
 
 const kinds = ["income", "expense", "investment", "investment_pending"] as const;
@@ -62,7 +63,7 @@ export const POST = authenticatedApi(async (request, { user }) => {
     await lockFinance(client, user.id);
     let saved;
     if (input.id) {
-      const result = await client.query("SELECT kind, account_id, asset_id, occurred_on::text, amount_idr, note FROM public.transactions WHERE user_id = $1 AND id = $2", [user.id, input.id]);
+      const result = await client.query("SELECT kind, account_id, asset_id, occurred_on::text, amount_idr FROM public.transactions WHERE user_id = $1 AND id = $2", [user.id, input.id]);
       saved = result.rows[0];
       if (!saved) throw new ApiError(404, "TRANSACTION_NOT_FOUND", "Transaksi tidak ditemukan.");
       if (saved.kind === "investment_pending" && input.kind !== "investment") {
@@ -76,26 +77,22 @@ export const POST = authenticatedApi(async (request, { user }) => {
     if (!account || (account.archived_at && saved?.account_id !== input.accountId)) {
       throw new ApiError(422, "INVALID_ACCOUNT", "Pilih akun keuangan aktif.");
     }
-    if (input.kind === "investment" && !(await client.query(
-      "SELECT 1 FROM public.assets WHERE user_id = $1 AND id = $2 AND (archived_at IS NULL OR id = $3)",
-      [user.id, input.assetId, saved?.asset_id ?? null],
-    )).rowCount) throw new ApiError(422, "INVALID_ASSET", "Pilih aset tujuan.");
-    const history = saved?.kind === "investment_pending" ? saved : null;
-    const values = [user.id, input.kind, input.accountId, input.kind === "investment" ? input.assetId : null,
-      history?.occurred_on ?? input.date, history?.amount_idr ?? input.amount, history?.note ?? input.note];
-    if (input.id) {
-      await client.query(
-        `UPDATE public.transactions SET kind = $2, account_id = $3, asset_id = $4, occurred_on = $5, amount_idr = $6, note = $7
-         WHERE user_id = $1 AND id = $8`, [...values, input.id],
+    let note = input.note;
+    if (input.kind === "investment") {
+      const { rows: [asset] } = await client.query<{ name: string }>(
+        "SELECT name FROM public.assets WHERE user_id = $1 AND id = $2 AND (archived_at IS NULL OR id = $3)",
+        [user.id, input.assetId, saved?.asset_id ?? null],
       );
-      await enqueueSheetTransaction(client, user.id, input.id, false);
-    } else {
-      const { rows: [created] } = await client.query<{ id: string }>(
-        `INSERT INTO public.transactions (user_id, kind, account_id, asset_id, occurred_on, amount_idr, note)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, values,
-      );
-      await enqueueSheetTransaction(client, user.id, created.id, true);
+      if (!asset) throw new ApiError(422, "INVALID_ASSET", "Pilih aset tujuan.");
+      note = asset.name;
     }
+    const history = saved?.kind === "investment_pending" ? saved : null;
+    const id = await saveFinanceTransaction(client, user.id, {
+      id: input.id, kind: input.kind, accountId: input.accountId,
+      assetId: input.kind === "investment" ? input.assetId ?? null : null,
+      date: history?.occurred_on ?? input.date, amount: history?.amount_idr ?? input.amount, note,
+    });
+    await enqueueSheetTransaction(client, user.id, id, !input.id);
     return ok({ saved: true }, input.id ? 200 : 201);
   });
 });

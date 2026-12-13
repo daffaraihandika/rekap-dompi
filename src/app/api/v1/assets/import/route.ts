@@ -4,6 +4,7 @@ import { ApiError, ok } from "@/lib/api";
 import { authenticatedApi } from "@/lib/auth/guard";
 import { withUserDatabase } from "@/lib/db";
 import { lockFinance } from "@/lib/finance/accounts";
+import { saveAssetValuation } from "@/lib/finance/portfolio";
 import { excelBytes, parseAssetWorkbook } from "@/lib/onboarding/workbook";
 
 const selectionSchema = z.array(z.number().int().min(0).max(99)).min(1).max(100);
@@ -61,11 +62,7 @@ export const POST = authenticatedApi(async (request, { user }) => {
         );
         id = created.id;
       }
-      await client.query(
-        `INSERT INTO public.asset_valuations (user_id, asset_id, valued_on, value_idr) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (user_id, asset_id, valued_on) DO UPDATE SET value_idr = excluded.value_idr`,
-        [user.id, id, date, asset.value],
-      );
+      await saveAssetValuation(client, user.id, id, date, asset.value);
     }
     return ok({ count: chosen.length });
   });

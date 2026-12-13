@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 
 import { Archive, ArchiveRestore, Pencil, Trash2 } from "lucide-react";
 import { toast } from "react-toastify";
@@ -13,7 +13,7 @@ const money = new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR
 const percent = new Intl.NumberFormat("id-ID", { style: "percent", maximumFractionDigits: 2 });
 const labels = { income: "Pemasukan", expense: "Pengeluaran", investment: "Alokasi investasi", investment_pending: "Perlu ditinjau" };
 
-type Asset = { id: string; name: string; value_idr: number | null; valued_on: string | null; archived_at: string | null; has_transactions: boolean };
+type Asset = { id: string; name: string; value_idr: number | null; valued_on: string | null; allocation_idr: number; archived_at: string | null; has_transactions: boolean };
 type Portfolio = { assets: Asset[]; cash: number; investment: number; total: number; missing: number; pending: number; today: string };
 type TransactionKind = keyof typeof labels;
 type Transaction = {
@@ -86,6 +86,20 @@ function displayDate(date: string) {
 function formData(event: FormEvent<HTMLFormElement>) {
   event.preventDefault();
   return new FormData(event.currentTarget);
+}
+
+function formatAmountInput(event: ChangeEvent<HTMLInputElement>) {
+  const input = event.currentTarget;
+  const raw = input.value.replaceAll(".", "");
+  if (!/^\d*$/.test(raw)) return;
+
+  const digitsBeforeCaret = input.value.slice(0, input.selectionStart ?? input.value.length).replaceAll(".", "").length;
+  input.value = raw.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  let caret = 0;
+  for (let digits = 0; caret < input.value.length && digits < digitsBeforeCaret; caret++) {
+    if (input.value[caret] !== ".") digits++;
+  }
+  input.setSelectionRange(caret, caret);
 }
 
 export function HistoryView({ startRecording }: { startRecording: boolean }) {
@@ -178,9 +192,15 @@ function TransactionWorkspace({ startRecording = false, reviewOnly = false, refr
         </section>
       {formOpen && <form className="finance-feature-panel finance-form finance-workspace-panel" key={editing?.id ?? "new"} onSubmit={async (event) => {
         const fields = formData(event);
+        const digits = String(fields.get("amount") ?? "").replaceAll(".", "");
+        const amount = reviewing ? editing.amount_idr : Number(digits);
+        if (!reviewing && (!/^\d+$/.test(digits) || !Number.isSafeInteger(amount) || amount < 1 || amount > 1e12)) {
+          setError("Masukkan nominal antara Rp1 dan Rp1.000.000.000.000.");
+          return;
+        }
         if (await save("/api/v1/transactions", "POST", {
           id: editing?.id, kind, accountId: fields.get("account"), assetId: fields.get("asset") || undefined,
-          date: fields.get("date"), amount: reviewing ? editing.amount_idr : Number(fields.get("amount")), note: fields.get("note"),
+          date: fields.get("date"), amount, note: fields.get("note") ?? "",
         })) {
           if (reviewOnly && data.rows.length === 1 && page > 1) setPage(page - 1);
           setFormOpen(false);
@@ -203,9 +223,12 @@ function TransactionWorkspace({ startRecording = false, reviewOnly = false, refr
         <label>Tanggal<input type="date" name="date" defaultValue={editing?.occurred_on ?? data.today} readOnly={reviewing} required /></label>
         <label>Nominal (Rp){reviewing
           ? <input type="text" value={editing.amount_idr.toLocaleString("id-ID")} readOnly />
-          : <input type="number" inputMode="numeric" name="amount" min="1" max="1000000000000" defaultValue={editing?.amount_idr} required />}
+          : <input type="text" inputMode="numeric" name="amount" defaultValue={editing?.amount_idr.toLocaleString("id-ID")}
+            onChange={formatAmountInput} required />}
         </label>
-        <label>Keterangan<input name="note" maxLength={255} defaultValue={editing?.note} readOnly={reviewing} /></label>
+        {kind !== "investment" && <label>
+          Keterangan<input name="note" maxLength={255} defaultValue={editing?.note} />
+        </label>}
         <div className="finance-feature-toolbar">
           <button type="button" className="finance-outline" disabled={busy} onClick={() => { setFormOpen(false); setError(""); }}>Batal</button>
           <button className="primary-button" disabled={busy}>{busy ? "Menyimpan…" : reviewing ? "Konfirmasi alokasi" : "Simpan transaksi"}</button>
@@ -270,7 +293,10 @@ export function PortfolioView() {
               <div className="finance-account-details">
                 <span><strong>{item.name}</strong>{item.archived_at && <small>Diarsipkan</small>}</span>
                 <span><strong>{item.value_idr === null ? "—" : money.format(item.value_idr)}</strong>
-                  <small>{item.valued_on ? <>Nilai per <time dateTime={item.valued_on}>{displayDate(item.valued_on)}</time></> : "Belum dinilai"}</small>
+                  <small>{item.valued_on
+                    ? <>{item.allocation_idr > 0 ? "Penilaian terakhir " : "Nilai per "}<time dateTime={item.valued_on}>{displayDate(item.valued_on)}</time></>
+                    : item.value_idr === null ? "Belum dinilai" : "Berdasarkan alokasi tercatat"}</small>
+                  {item.valued_on && item.allocation_idr > 0 && <small>+{money.format(item.allocation_idr)} dari alokasi setelah penilaian</small>}
                   {item.value_idr !== null && data.total > 0 && <small>{percent.format(item.value_idr / data.total)} dari total</small>}</span>
               </div>
               <FinanceRowActions label={`Kelola aset ${item.name}`} busy={busy} actions={[
@@ -306,13 +332,14 @@ export function PortfolioView() {
         }}>
           <h2>{asset ? `Nilai aset ${asset.name}` : "Tambah aset"}</h2>
           {!asset && <label>Nama aset<input id="asset-name" name="name" required maxLength={80} placeholder="Contoh: Deposito" /></label>}
-          <label>Nilai aset (Rp)<input id="asset-value" inputMode="numeric" name="value"
+          <label>Nilai total aset (Rp)<input id="asset-value" inputMode="numeric" name="value"
             defaultValue={asset?.value_idr?.toLocaleString("id-ID")}
             onChange={(event) => {
               event.currentTarget.value = event.currentTarget.value.replace(/\D/g, "").replace(/^0+(?=\d)/, "")
                 .slice(0, 13).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
             }} required /></label>
           <label>Tanggal penilaian<input type="date" name="date" defaultValue={data.today} max={data.today} required /></label>
+          <p className="hint">Masukkan nilai seluruh aset pada tanggal penilaian, termasuk alokasi yang sudah tercakup. Alokasi setelah penilaian akan ditambahkan otomatis.</p>
           <div className="finance-feature-toolbar">
             <button type="button" className="finance-outline" disabled={busy} onClick={() => { setError(""); setSelected(null); }}>Batal</button>
             <button className="primary-button" disabled={busy}>{busy ? "Menyimpan…" : asset ? "Simpan penilaian" : "Simpan aset"}</button>

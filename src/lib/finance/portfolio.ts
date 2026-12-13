@@ -2,17 +2,40 @@ import "server-only";
 import type { PoolClient } from "pg";
 
 export async function listAssets(client: PoolClient, userId: string) {
-  const { rows } = await client.query<{ id: string; name: string; value_idr: number | null; valued_on: string | null; archived_at: string | null; has_transactions: boolean }>(
-    `SELECT a.id, a.name, v.value_idr::float8, v.valued_on::text, a.archived_at::text,
+  const { rows } = await client.query<{
+    id: string; name: string; value_idr: number | null; valued_on: string | null; allocation_idr: number;
+    archived_at: string | null; has_transactions: boolean;
+  }>(
+    `SELECT a.id, a.name,
+       CASE WHEN v.value_idr IS NULL AND allocations.total IS NULL THEN NULL
+         ELSE (coalesce(v.value_idr, 0) + coalesce(allocations.total, 0))::float8 END AS value_idr,
+       coalesce(allocations.total, 0)::float8 AS allocation_idr, v.valued_on::text, a.archived_at::text,
        EXISTS (SELECT 1 FROM public.transactions t WHERE t.user_id = a.user_id AND t.asset_id = a.id) AS has_transactions
      FROM public.assets a
+     JOIN public.profiles p ON p.user_id = a.user_id
      LEFT JOIN LATERAL (
-       SELECT value_idr, valued_on FROM public.asset_valuations
+       SELECT value_idr, valued_on, recorded_order FROM public.asset_valuations
        WHERE user_id = a.user_id AND asset_id = a.id ORDER BY valued_on DESC LIMIT 1
      ) v ON true
+     LEFT JOIN LATERAL (
+       SELECT sum(t.amount_idr) AS total FROM public.transactions t
+       WHERE t.user_id = a.user_id AND t.asset_id = a.id AND t.kind = 'investment'
+         AND t.occurred_on <= (now() AT TIME ZONE p.time_zone)::date
+         AND (v.valued_on IS NULL OR (t.occurred_on, t.allocation_order) > (v.valued_on, v.recorded_order))
+     ) allocations ON true
      WHERE a.user_id = $1 ORDER BY a.archived_at IS NOT NULL, a.name, a.id`, [userId],
   );
   return rows;
+}
+
+export async function saveAssetValuation(client: PoolClient, userId: string, assetId: string, date: string, value: number) {
+  return client.query(
+    `INSERT INTO public.asset_valuations (user_id, asset_id, valued_on, value_idr)
+     SELECT user_id, id, $3, $4 FROM public.assets WHERE user_id = $1 AND id = $2
+     ON CONFLICT (user_id, asset_id, valued_on) DO UPDATE
+       SET value_idr = excluded.value_idr, recorded_order = excluded.recorded_order`,
+    [userId, assetId, date, value],
+  );
 }
 
 function periodBoundary(today: string, startDay: number, offset: number) {

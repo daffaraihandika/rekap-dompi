@@ -3,7 +3,7 @@ import { ApiError, ok, readJson } from "@/lib/api";
 import { authenticatedApi } from "@/lib/auth/guard";
 import { withUserDatabase } from "@/lib/db";
 import { lockFinance } from "@/lib/finance/accounts";
-import { financeSummary } from "@/lib/finance/portfolio";
+import { financeSummary, saveAssetValuation } from "@/lib/finance/portfolio";
 
 const valuation = { date: z.iso.date(), value: z.number().int().min(0).max(1e12) };
 const assetInput = z.discriminatedUnion("action", [
@@ -43,12 +43,7 @@ export const POST = authenticatedApi(async (request, { user }) => {
     } else {
       assetId = input.id;
     }
-    const saved = await client.query(
-      `INSERT INTO public.asset_valuations (user_id, asset_id, valued_on, value_idr)
-       SELECT user_id, id, $3, $4 FROM public.assets WHERE user_id = $1 AND id = $2
-       ON CONFLICT (user_id, asset_id, valued_on) DO UPDATE SET value_idr = excluded.value_idr`,
-      [user.id, assetId, input.date, input.value],
-    );
+    const saved = await saveAssetValuation(client, user.id, assetId, input.date, input.value);
     if (!saved.rowCount) throw new ApiError(404, "ASSET_NOT_FOUND", "Aset tidak ditemukan.");
     return input.action === "create" ? ok({ id: assetId }, 201) : ok({ saved: true });
   });
