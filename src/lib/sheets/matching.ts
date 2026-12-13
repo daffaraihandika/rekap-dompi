@@ -2,24 +2,30 @@ import "server-only";
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import { financePeriod } from "@/lib/finance/portfolio";
-import { grid, rowMetadata, scan, transactionKey, workbook } from "./layout";
+import { grid, rowMetadata, scan, transactionKey, workbook, type Source } from "./layout";
 import { sheetTransactions, type Connection, type Transaction } from "./store";
 
-function signature(transaction: Omit<Transaction, "id">) {
+export function signature(transaction: Omit<Transaction, "id">) {
   const investment = transaction.kind === "investment" || transaction.kind === "investment_pending";
   const kind = investment ? "investment" : transaction.kind;
   const account = investment ? "alokasi investasi" : transaction.account.trim().toLowerCase();
   return JSON.stringify([transaction.date, kind, transaction.amount, account, transaction.note.trim()]);
 }
 
-export async function compareRows(client: PoolClient, userId: string, access: string, connection: Connection) {
+export async function readSheetRows(client: PoolClient, userId: string, access: string, connection: Connection) {
   const id = connection.spreadsheet_id!;
-  const [book, metadata, transactions, profile, { rows: jobs }] = await Promise.all([
-    workbook(access, id), rowMetadata(access, id), sheetTransactions(client, userId),
-    client.query<{ period_start_day: number }>("SELECT period_start_day FROM public.profiles WHERE user_id = $1", [userId]),
-    client.query<{ transaction_id: string; status: string }>(
-      "SELECT transaction_id, status FROM public.google_sheet_jobs WHERE user_id = $1", [userId],
-    ),
+  const readLocal = async () => {
+    const transactions = await sheetTransactions(client, userId);
+    const { rows: [profile] } = await client.query<{ period_start_day: number }>(
+      "SELECT period_start_day FROM public.profiles WHERE user_id = $1", [userId],
+    );
+    const { rows: jobs } = await client.query<{ transaction_id: string; status: string; source: Source | null }>(
+      "SELECT transaction_id, status, source FROM public.google_sheet_jobs WHERE user_id = $1", [userId],
+    );
+    return { transactions, profile, jobs };
+  };
+  const [book, metadata, { transactions, profile, jobs }] = await Promise.all([
+    workbook(access, id), rowMetadata(access, id), readLocal(),
   ]);
   const liveKeys = new Set([
     ...transactions.map((row) => transactionKey(row.id)),
@@ -39,20 +45,30 @@ export async function compareRows(client: PoolClient, userId: string, access: st
       staleByRow.set(row, stale);
     }
   }
+  for (const job of jobs) {
+    if (!job.source) continue;
+    const row = job.source.sheetId + ":" + job.source.row;
+    if (!occupied.has(row)) occupied.set(row, transactionKey(job.transaction_id));
+  }
   const candidates = [];
+  const grids = new Map<number, Awaited<ReturnType<typeof grid>>>();
   const tabs = book.tabs.filter((tab) => Object.values(connection.periods).includes(tab.sheetId));
   for (let n = 0; n < tabs.length; n += 5) {
-    const results = await Promise.all(tabs.slice(n, n + 5).map(async (tab) => ({
-      tab, entries: scan(await grid(access, id, tab), tab.sheetId).entries,
-    })));
-    for (const { tab, entries } of results) {
-      for (const entry of entries) {
-        if (entry.formula || connection.periods[financePeriod(entry.date, profile.rows[0].period_start_day).start] !== entry.sheetId) continue;
+    const results = await Promise.all(tabs.slice(n, n + 5).map(async (tab) => ({ tab, data: await grid(access, id, tab) })));
+    for (const { tab, data } of results) {
+      grids.set(tab.sheetId, data);
+      for (const entry of scan(data, tab.sheetId).entries) {
+        if (entry.formula || connection.periods[financePeriod(entry.date, profile.period_start_day).start] !== entry.sheetId) continue;
         const row = entry.sheetId + ":" + entry.row;
         candidates.push({ ...entry, title: tab.title, owner: occupied.get(row) ?? null, staleMetadataIds: staleByRow.get(row) ?? [] });
       }
     }
   }
+  return { candidates, transactions, tagged, jobs, grids, metadata, tabs };
+}
+
+export async function compareRows(client: PoolClient, userId: string, access: string, connection: Connection) {
+  const { candidates, transactions, tagged, jobs } = await readSheetRows(client, userId, access, connection);
   const unlinked = transactions.filter((row) => !tagged.has(transactionKey(row.id)));
   const free = candidates.filter((row) => !row.owner);
   const usedCount = new Map<string, number>();

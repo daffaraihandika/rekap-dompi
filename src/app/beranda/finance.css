@@ -168,6 +168,13 @@
 .sheets-page .finance-outline, .sheets-page .primary-button { justify-self: start; width: auto; }
 .sheets-matches { overflow: auto; max-height: 320px; margin-top: 8px; }
 .sheets-matches li { grid-template-columns: minmax(0, 1fr); }
+.sheet-change-list { margin: 12px 0; }
+.sheet-change-list li { display: block; }
+.sheet-change-list label { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 12px; }
+.sheet-change-list input[type="checkbox"] {
+  appearance: auto; accent-color: var(--accent); width: 20px; height: 20px; min-height: 0;
+  margin: 3px 0 0; padding: 0; border: 0; border-radius: 0; background: transparent;
+}
 .finance-feature-heading, .finance-section-header {
   display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px 16px;
 }

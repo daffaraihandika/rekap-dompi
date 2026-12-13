@@ -6,6 +6,7 @@ import { withUserDatabase } from "@/lib/db";
 import { lockFinance } from "@/lib/finance/accounts";
 import { financePeriod } from "@/lib/finance/portfolio";
 import { google, googleAccess, googleConfig } from "@/lib/sheets/google";
+import { applySheetChanges, previewSheetChanges } from "@/lib/sheets/changes";
 import { addMetadata, grid, removeMetadata, review, scan, transactionKey, workbook } from "@/lib/sheets/layout";
 import { compareRows } from "@/lib/sheets/matching";
 import { suggestSheetPeriods } from "@/lib/sheets/periods";
@@ -20,6 +21,9 @@ const input = z.discriminatedUnion("action", [
     periodDay: z.number().int().min(1).max(31),
     periods: z.record(z.iso.date(), z.number().int().nonnegative()) }),
   z.object({ action: z.literal("preview") }),
+  z.object({ action: z.literal("preview-changes") }),
+  z.object({ action: z.literal("apply-changes"), tokens: z.array(z.string().regex(/^[\w-]{43}$/)).min(1).max(100),
+    confirmDeletion: z.boolean().default(false) }),
   z.object({ action: z.literal("link"), digest: z.string().length(43) }),
   z.object({ action: z.literal("pair"), id: z.uuid(), sheetId: z.number().int().nonnegative(),
     row: z.number().int().min(1), snapshot: z.string().max(4096) }),
@@ -49,7 +53,7 @@ export const GET = authenticatedApi(async (_request, { user }) => {
 export const POST = authenticatedApi(async (request, { user }) => {
   const command = await readJson(request, input);
   const response = await withUserDatabase(user, async (client) => {
-    const mutating = !["preview", "picker"].includes(command.action);
+    const mutating = !["preview", "preview-changes", "picker"].includes(command.action);
     if (mutating) await lockFinance(client, user.id);
     const connection = await getConnection(client, user.id, mutating);
     if (!connection) throw new ApiError(409, "GOOGLE_AUTH_REQUIRED", "Hubungkan akun Google terlebih dahulu.");
@@ -130,6 +134,10 @@ export const POST = authenticatedApi(async (request, { user }) => {
       return ok({ saved: true });
     }
 
+    if (command.action === "preview-changes") return ok(await previewSheetChanges(client, user.id, access, connection));
+    if (command.action === "apply-changes") {
+      return ok(await applySheetChanges(client, user.id, access, connection, command.tokens, command.confirmDeletion));
+    }
     const comparison = await compareRows(client, user.id, access, connection);
     if (command.action === "preview") return ok(comparison);
     if (command.action === "pair") {
@@ -163,6 +171,7 @@ export const POST = authenticatedApi(async (request, { user }) => {
   });
   if (command.action === "pair") scheduleSheetSync(user.id, command.id);
   if (command.action === "retry" || command.action === "activate") scheduleSheetSync(user.id);
+  if (command.action === "apply-changes") scheduleSheetSync(user.id, undefined, command.tokens.length);
   return response;
 });
 

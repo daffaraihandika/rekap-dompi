@@ -17,7 +17,7 @@ import { getConnection, liveSheetTransactionKeys, saveSheetSnapshots, sheetTrans
 
 type Job = {
   transaction_id: string; revision: string; allow_insert: boolean; attempts: number;
-  source: (Source & { apply?: boolean }) | null;
+  source: (Source & { apply?: boolean; intake?: boolean }) | null;
 };
 
 export function receipt(revision: string, snapshot: Snapshot) {
@@ -70,6 +70,7 @@ export async function syncNext(client: PoolClient, userId: string, transactionId
     let cleared: Source | undefined;
     let mappedStart: string | undefined;
     let addToDashboard: { start: string; end: string; title: string } | undefined;
+    const intake = job.source?.intake && !job.source.apply;
     const requests: object[] = [];
     const missingSource = saved && !findTab(saved.sheet_id) ? saved.sheet_id : undefined;
 
@@ -87,19 +88,24 @@ export async function syncNext(client: PoolClient, userId: string, transactionId
       // Metadata and the cell write share one Google batch. This also recovers a lost HTTP response.
       const deleted = !match && tag.metadataValue === receipt(job.revision, { date: "", cells });
       const written = tag.metadataValue === receipt(tag.metadataValue.split(":")[0], current.snapshot);
-      const accepted = job.source && job.source.sheetId === current.sheetId && job.source.row === current.row &&
+      const accepted = job.source && job.source.sheetId === current.sheetId && (intake || job.source.row === current.row) &&
         equalSnapshot(current.snapshot, job.source.snapshot) && !current.snapshot.cells.some((cell) => cell?.formulaValue);
+      if (intake && !accepted) throw review("Baris sumber berubah sebelum ditautkan. Periksa kembali penautannya.");
       if (!deleted && !written && !accepted) throw review("Baris tertaut berubah di Google Sheets. Pasangkan ulang untuk meninjau perbedaannya.");
       if (deleted || tag.metadataValue === receipt(job.revision, current.snapshot)) {
         snapshot = deleted ? { date: "", cells: emptyCells } : current.snapshot;
         sheetId = current.sheetId;
+      } else if (intake && match) {
+        snapshot = current.snapshot;
+        sheetId = current.sheetId;
+        row = current.row;
       }
     } else if (job.source) {
       const data = await loadTab(job.source.sheetId);
       currentTab = data;
       const source = job.source;
       const matches = data.entries.filter((item) => !item.formula && equalSnapshot(item.snapshot, source.snapshot));
-      const chosen = matches.find((item) => item.row === source.row);
+      const chosen = matches.find((item) => item.row === source.row) ?? (intake && matches.length === 1 ? matches[0] : undefined);
       if (!chosen) {
         throw review("Baris sumber berubah. Muat ulang pratinjau dan pasangkan lagi.");
       }
@@ -239,7 +245,7 @@ export async function syncNext(client: PoolClient, userId: string, transactionId
     }
     const destination = findTab(sheetId);
     const destinationPeriod = ownedPeriod(destination, userId);
-    if (match && destination && destinationPeriod && !periodLayoutSignature(destination) && removedSheet !== sheetId) {
+    if (!intake && match && destination && destinationPeriod && !periodLayoutSignature(destination) && removedSheet !== sheetId) {
       const upgrade = await upgradePeriodTab(access, id, destination, templateFor(destinationPeriod.start, sheetId));
       if (upgrade.length) {
         requests.unshift(...upgrade);

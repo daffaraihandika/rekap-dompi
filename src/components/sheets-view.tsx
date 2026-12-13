@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { FinanceDeleteDialog } from "@/components/finance-actions";
+import type { SheetChange } from "@/lib/sheets/changes";
 
 const endpoint = "/api/v1/sheets";
 const rupiah = new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 });
@@ -57,6 +59,8 @@ function describe(row: Omit<Transaction, "id">) {
   return [row.date, row.note || "Tanpa keterangan", kinds[row.kind] || row.kind, row.account, rupiah.format(row.amount)].join(" · ");
 }
 
+const changeLabels = { new: "Transaksi baru", updated: "Transaksi berubah", missing: "Baris hilang dari Sheets" };
+
 export function SheetsView({ imported, oauthFailed }: { imported: boolean; oauthFailed: boolean }) {
   const [status, setStatus] = useState<Status>();
   const [tabs, setTabs] = useState<Tab[]>([]);
@@ -70,6 +74,10 @@ export function SheetsView({ imported, oauthFailed }: { imported: boolean; oauth
   const [busy, setBusy] = useState(false);
   const [disconnect, setDisconnect] = useState(false);
   const [periodDay, setPeriodDay] = useState(1);
+  const [changes, setChanges] = useState<SheetChange[]>();
+  const [selection, setSelection] = useState<string[]>([]);
+  const [visibleChanges, setVisibleChanges] = useState(25);
+  const [confirmDeletion, setConfirmDeletion] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -100,6 +108,29 @@ export function SheetsView({ imported, oauthFailed }: { imported: boolean; oauth
     setPeriods(result.suggestion.dates);
     if (result.suggestion.detected) setNotice("Tanggal terisi otomatis untuk " + result.suggestion.detected + " tab. Periksa sebelum menyimpan.");
     setPreview(undefined);
+    setChanges(undefined);
+    setSelection([]);
+  }
+
+  async function checkChanges() {
+    setChanges(await request<SheetChange[]>(endpoint, { action: "preview-changes" }));
+    setSelection([]);
+    setVisibleChanges(25);
+  }
+
+  async function applyChanges(confirmed: boolean) {
+    const result = await request<{ added: number; updated: number; deleted: number }>(endpoint,
+      { action: "apply-changes", tokens: selection, confirmDeletion: confirmed });
+    setChanges((list) => list?.filter(({ token }) => !selection.includes(token)));
+    setPreview(undefined);
+    setSelection([]);
+    setConfirmDeletion(false);
+    setNotice([
+      result.added ? result.added + " diimpor" : "",
+      result.updated ? result.updated + " diperbarui" : "",
+      result.deleted ? result.deleted + " dihapus" : "",
+    ].filter(Boolean).join(" · "));
+    setStatus(await request<Status>(endpoint));
   }
 
   async function pick() {
@@ -123,6 +154,7 @@ export function SheetsView({ imported, oauthFailed }: { imported: boolean; oauth
     ...(status?.jobs ?? []).filter((job) => job.status === "review" && !preview.unmatched.some((row) => row.id === job.id))
       .map((job) => ({ id: job.id, date: "", note: "Transaksi yang dihapus · " + job.id, kind: "", account: "", amount: 0 })),
   ] : [];
+  const removals = changes?.filter((change) => change.kind === "missing" && selection.includes(change.token)).length ?? 0;
 
   return <main className="finance-main finance-feature sheets-page">
     <nav className="finance-feature-nav" aria-label="Navigasi">
@@ -162,7 +194,7 @@ export function SheetsView({ imported, oauthFailed }: { imported: boolean; oauth
           <button className="finance-delete-confirm" disabled={busy} onClick={() => run(async () => {
             await request(endpoint, undefined, "DELETE");
             setStatus(await request<Status>(endpoint));
-            setTabs([]); setPreview(undefined); setDisconnect(false);
+            setTabs([]); setPreview(undefined); setDisconnect(false); setChanges(undefined); setSelection([]);
           })}>Putuskan</button>
         </div>}
       </section>
@@ -174,6 +206,7 @@ export function SheetsView({ imported, oauthFailed }: { imported: boolean; oauth
           const mapping = Object.fromEntries(selected.map(([id, date]) => [date, Number(id)]));
           if (Object.keys(mapping).length !== selected.length) throw new Error("Satu tanggal awal periode hanya bisa dipakai oleh satu tab.");
           await request(endpoint, { action: "configure", periods: mapping, periodDay });
+          setChanges(undefined); setSelection([]);
           setStatus(await request<Status>(endpoint));
           setPreview(await request<Preview>(endpoint, { action: "preview" }));
         });
@@ -187,6 +220,48 @@ export function SheetsView({ imported, oauthFailed }: { imported: boolean; oauth
             onChange={(event) => setPeriods({ ...periods, [tab.sheetId]: event.target.value })} /></label>)}</div>
         <button className="primary-button" disabled={busy}>Simpan dan lihat pratinjau</button>
       </form>}
+
+      {status.active && <section className="finance-feature-panel" aria-labelledby="sheets-changes">
+        <h2 id="sheets-changes">Perubahan dari Google Sheets</h2>
+        <div className="finance-feature-toolbar">
+          <button className="finance-outline" type="button" disabled={busy} onClick={() => run(checkChanges)}>
+            Cek perubahan dari Google Sheets
+          </button>
+        </div>
+        {changes?.length === 0 && <p role="status">Tidak ada perubahan yang perlu diterapkan.</p>}
+        {!!changes?.length && <>
+          <ul className="finance-ledger-list sheet-change-list">{changes.slice(0, visibleChanges).map((change) => (
+            <li key={change.token}>
+              <label>
+                <input type="checkbox" checked={selection.includes(change.token)} disabled={busy || Boolean(change.issue) ||
+                  (selection.length >= 100 && !selection.includes(change.token))}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setSelection((current) => checked ? [...current, change.token] : current.filter((token) => token !== change.token));
+                  }} />
+                <span>
+                  <strong>{changeLabels[change.kind]}</strong>
+                  <small>{change.tab}{change.row ? ", baris " + change.row : ""}</small>
+                  {change.before && <small>Di Dompi · {describe(change.before)}</small>}
+                  {change.after && <small>Di Sheets · {describe(change.after)}</small>}
+                  {change.issue && <small>{change.issue}</small>}
+                </span>
+              </label>
+            </li>
+          ))}</ul>
+          <div className="finance-feature-toolbar">
+            {visibleChanges < changes.length && <button className="finance-outline" type="button" disabled={busy}
+              onClick={() => setVisibleChanges((count) => count + 25)}>Muat lebih banyak</button>}
+            <button className="primary-button" type="button" disabled={busy || !selection.length}
+              onClick={() => removals ? setConfirmDeletion(true) : void run(() => applyChanges(false))}>
+              Terapkan pilihan{selection.length ? " (" + selection.length + ")" : ""}
+            </button>
+          </div>
+        </>}
+      </section>}
+      {confirmDeletion && <FinanceDeleteDialog title={"Hapus " + removals + " transaksi dari Dompi?"}
+        description="Pastikan barisnya memang dihapus dari Google Sheets. Perubahan lain yang dipilih juga akan diterapkan."
+        busy={busy} error={error} cancel={() => setConfirmDeletion(false)} confirm={() => run(() => applyChanges(true))} />}
 
       {!!Object.keys(status.periods ?? {}).length && <section className="finance-feature-panel" aria-labelledby="sheets-match">
         <h2 id="sheets-match">Penautan transaksi</h2>

@@ -45,7 +45,7 @@ export async function saveSheetSnapshots(client: PoolClient, userId: string, ent
   );
 }
 
-export async function enqueueSheetLink(client: PoolClient, userId: string, id: string, source: Source & { apply: boolean }) {
+export async function enqueueSheetLink(client: PoolClient, userId: string, id: string, source: Source & { apply: boolean; intake?: boolean }) {
   await client.query(
     `INSERT INTO public.google_sheet_jobs (user_id, transaction_id, source) VALUES ($1, $2, $3)
      ON CONFLICT (user_id, transaction_id) DO UPDATE SET source = excluded.source, revision = gen_random_uuid(),
