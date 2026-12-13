@@ -6,15 +6,17 @@ import { withUserDatabase } from "@/lib/db";
 import { lockFinance } from "@/lib/finance/accounts";
 import { financePeriod } from "@/lib/finance/portfolio";
 import { google, googleAccess, googleConfig } from "@/lib/sheets/google";
-import { addMetadata, assertTemplate, grid, removeMetadata, review, scan, transactionKey, workbook } from "@/lib/sheets/layout";
+import { addMetadata, grid, removeMetadata, review, scan, transactionKey, workbook } from "@/lib/sheets/layout";
 import { compareRows } from "@/lib/sheets/matching";
-import { getConnection, sheetTransactions } from "@/lib/sheets/store";
+import { suggestSheetPeriods } from "@/lib/sheets/periods";
+import { scheduleSheetSync } from "@/lib/sheets/schedule";
+import { enqueueSheetLink, getConnection, saveSheetSnapshots, sheetTransactions } from "@/lib/sheets/store";
 import { receipt } from "@/lib/sheets/sync";
 
 const input = z.discriminatedUnion("action", [
   z.object({ action: z.literal("picker") }),
   z.object({ action: z.literal("select"), id: z.string().regex(/^[\w-]{10,150}$/) }),
-  z.object({ action: z.literal("configure"), template: z.number().int().nonnegative(),
+  z.object({ action: z.literal("configure"),
     periodDay: z.number().int().min(1).max(31),
     periods: z.record(z.iso.date(), z.number().int().nonnegative()) }),
   z.object({ action: z.literal("preview") }),
@@ -38,7 +40,7 @@ export const GET = authenticatedApi(async (_request, { user }) => {
     const { rows: [profile] } = await client.query("SELECT period_start_day FROM public.profiles WHERE user_id = $1", [user.id]);
     return ok({
       available: true, authorized: Boolean(connection), id: connection?.spreadsheet_id, title: connection?.title,
-      template: connection?.template_id, periods: connection?.periods, active: connection?.active,
+      periods: connection?.periods, active: connection?.active,
       lastSyncedAt: connection?.last_synced_at, jobs, periodStartDay: profile.period_start_day,
     });
   });
@@ -46,9 +48,10 @@ export const GET = authenticatedApi(async (_request, { user }) => {
 
 export const POST = authenticatedApi(async (request, { user }) => {
   const command = await readJson(request, input);
-  return withUserDatabase(user, async (client) => {
-    if (command.action !== "preview" && command.action !== "picker") await lockFinance(client, user.id);
-    const connection = await getConnection(client, user.id, command.action !== "preview" && command.action !== "picker");
+  const response = await withUserDatabase(user, async (client) => {
+    const mutating = !["preview", "picker"].includes(command.action);
+    if (mutating) await lockFinance(client, user.id);
+    const connection = await getConnection(client, user.id, mutating);
     if (!connection) throw new ApiError(409, "GOOGLE_AUTH_REQUIRED", "Hubungkan akun Google terlebih dahulu.");
 
     if (command.action === "retry") {
@@ -80,7 +83,12 @@ export const POST = authenticatedApi(async (request, { user }) => {
         throw error;
       });
       if (!result.rowCount) throw review("Spreadsheet ini sudah dihubungkan ke akun Dompi lain.");
-      return ok(book);
+      const { rows: [profile] } = await client.query<{ period_start_day: number }>(
+        "SELECT period_start_day FROM public.profiles WHERE user_id = $1", [user.id],
+      );
+      const saved = Object.fromEntries(Object.entries(connection.periods)
+        .filter(([, sheetId]) => book.tabs.some((tab) => tab.sheetId === sheetId)));
+      return ok({ ...book, suggestion: suggestSheetPeriods(book.tabs, profile.period_start_day, saved) });
     }
 
     const id = connection.spreadsheet_id;
@@ -88,30 +96,29 @@ export const POST = authenticatedApi(async (request, { user }) => {
     if (command.action === "configure") {
       const book = await workbook(access, id);
       const ids = Object.values(command.periods);
-      const existing = ids.concat(command.template);
-      if (new Set(existing).size !== existing.length ||
+      if (!ids.length) throw review("Pilih setidaknya satu tab dan isi tanggal awal periodenya.");
+      if (new Set(ids).size !== ids.length ||
         Object.keys(command.periods).some((period) => financePeriod(period, command.periodDay).start !== period)) {
         throw review("Pilih satu tab per periode dan gunakan tanggal awal periode yang sesuai dengan profil.");
       }
-      const tabs = existing.map((sheetId) => book.tabs.find((tab) => tab.sheetId === sheetId));
-      if (tabs.some((tab) => !tab)) throw review("Tab pilihan sudah tidak tersedia.");
+      const tabs = Object.entries(command.periods).map(([period, sheetId]) => ({
+        period, tab: book.tabs.find((candidate) => candidate.sheetId === sheetId),
+      }));
+      if (tabs.some(({ tab }) => !tab)) throw review("Tab pilihan sudah tidak tersedia.");
       for (let index = 0; index < tabs.length; index += 5) {
-        await Promise.all(tabs.slice(index, index + 5).map(async (tab) => {
-          const data = await grid(access, id, tab!);
-          if (tab!.sheetId === command.template) assertTemplate(data);
-          else {
-            const mappedPeriod = Object.entries(command.periods).find(([, sheetId]) => sheetId === tab!.sheetId)![0];
-            const invalid = scan(data, tab!.sheetId).entries.some((row) => financePeriod(row.date, command.periodDay).start !== mappedPeriod);
-            if (invalid) throw review("Tanggal transaksi pada tab " + tab!.title + " berada di luar periode yang dipilih.");
-          }
+        await Promise.all(tabs.slice(index, index + 5).map(async ({ tab, period }) => {
+          if (!tab) throw review("Tab pilihan sudah tidak tersedia.");
+          const data = await grid(access, id, tab);
+          const invalid = scan(data, tab.sheetId).entries.some((row) => financePeriod(row.date, command.periodDay).start !== period);
+          if (invalid) throw review("Tanggal transaksi pada tab " + tab.title + " berada di luar periode yang dipilih.");
         }));
       }
-      await client.query("UPDATE public.google_sheet_connections SET template_id = $2, periods = $3 WHERE user_id = $1",
-        [user.id, command.template, JSON.stringify(command.periods)]);
+      await client.query("UPDATE public.google_sheet_connections SET periods = $2 WHERE user_id = $1",
+        [user.id, JSON.stringify(command.periods)]);
       await client.query("UPDATE public.profiles SET period_start_day = $2 WHERE user_id = $1", [user.id, command.periodDay]);
       return ok({ saved: true });
     }
-    if (connection.template_id === null) throw review("Simpan templat dan peta periode terlebih dahulu.");
+    if (!Object.keys(connection.periods).length) throw review("Simpan pemetaan tab dan periode terlebih dahulu.");
     if (command.action === "activate") {
       const { rows: [profile] } = await client.query<{ period_start_day: number }>(
         "SELECT period_start_day FROM public.profiles WHERE user_id = $1", [user.id],
@@ -135,12 +142,8 @@ export const POST = authenticatedApi(async (request, { user }) => {
         comparison.candidates.some((row) => row.owner === key && row !== source)) {
         throw review("Pasangan sudah berubah atau baris sudah dipakai. Muat ulang pratinjau.");
       }
-      await client.query(
-        `INSERT INTO public.google_sheet_jobs (user_id, transaction_id, source) VALUES ($1, $2, $3)
-         ON CONFLICT (user_id, transaction_id) DO UPDATE SET source = excluded.source, revision = gen_random_uuid(),
-           status = 'pending', attempts = 0, next_attempt_at = now(), error = NULL`,
-        [user.id, command.id, JSON.stringify({ sheetId: source.sheetId, row: source.row, snapshot: source.snapshot, apply: !!existing.rowCount })],
-      );
+      await enqueueSheetLink(client, user.id, command.id,
+        { sheetId: source.sheetId, row: source.row, snapshot: source.snapshot, apply: !!existing.rowCount });
       return ok({ saved: true });
     }
 
@@ -152,9 +155,15 @@ export const POST = authenticatedApi(async (request, { user }) => {
         addMetadata(row.sheetId, row.row, transactionKey(transaction.id), receipt(randomUUID(), row.snapshot)),
       ]);
       await google(access, id + ":batchUpdate", { requests });
+      await saveSheetSnapshots(client, user.id, batch.map(({ transaction, row }) => ({
+        transactionId: transaction.id, sheetId: row.sheetId, snapshot: row.snapshot,
+      })));
     }
     return ok({ linked: comparison.matches.length });
   });
+  if (command.action === "pair") scheduleSheetSync(user.id, command.id);
+  if (command.action === "retry" || command.action === "activate") scheduleSheetSync(user.id);
+  return response;
 });
 
 export const DELETE = authenticatedApi(async (_request, { user }) => {

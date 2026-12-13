@@ -4,9 +4,26 @@ import { google } from "./google";
 import type { Transaction } from "./store";
 
 type Value = { stringValue?: string; numberValue?: number; formulaValue?: string; boolValue?: boolean };
-type Cell = { userEnteredValue?: Value; effectiveValue?: Value; effectiveFormat?: { numberFormat?: { type: string } } };
+type NumberFormat = { type: string; pattern?: string };
+type Cell = {
+  userEnteredValue?: Value;
+  effectiveValue?: Value;
+  note?: string;
+  effectiveFormat?: { numberFormat?: NumberFormat };
+  userEnteredFormat?: {
+    backgroundColor?: object;
+    backgroundColorStyle?: object;
+    horizontalAlignment?: string;
+    numberFormat?: NumberFormat;
+    textFormat?: { bold?: boolean };
+  };
+};
 type Row = { values?: Cell[] };
-export type Tab = { sheetId: number; title: string; gridProperties: { rowCount: number }; sheetType: string };
+type Merge = { startRowIndex?: number; endRowIndex?: number; startColumnIndex?: number; endColumnIndex?: number };
+export type Tab = {
+  sheetId: number; title: string; index?: number; gridProperties: { rowCount: number; columnCount?: number }; sheetType: string;
+  developerMetadata?: { metadataKey: string; metadataValue: string }[];
+};
 type Metadata = { metadataId: number; metadataKey: string; metadataValue: string;
   location: { dimensionRange: { sheetId: number; startIndex: number } } };
 export type Snapshot = { date: string; cells: (Value | null)[] };
@@ -15,24 +32,159 @@ export const review = (message: string) => new ApiError(409, "SHEETS_REVIEW", me
 
 export function transactionKey(id: string) { return "rekap_dompi_" + id; }
 
-export async function workbook(access: string, id: string) {
-  const book = await google<{ properties: { title: string }; sheets: { properties: Tab }[] }>(
-    access, id + "?fields=properties(title),sheets(properties(sheetId,title,gridProperties(rowCount),sheetType))",
+export async function workbook(access: string, id: string, includeMetadata = false) {
+  const metadata = includeMetadata ? ",developerMetadata(metadataKey,metadataValue)" : "";
+  const book = await google<{ properties: { title: string }; sheets: { properties: Tab; developerMetadata?: Tab["developerMetadata"] }[] }>(
+    access, id + "?fields=properties(title),sheets(properties(sheetId,title,index,gridProperties(rowCount,columnCount),sheetType)" + metadata + ")",
   );
-  return { title: book.properties.title, tabs: book.sheets.map((sheet) => sheet.properties).filter((tab) => tab.sheetType === "GRID") };
+  return {
+    title: book.properties.title,
+    tabs: book.sheets.filter(({ properties }) => properties.sheetType === "GRID")
+      .map(({ properties, developerMetadata }) => ({ ...properties, developerMetadata })),
+  };
 }
 
 export async function grid(access: string, id: string, tab: Tab) {
-  const range = "'" + tab.title.replaceAll("'", "''") + "'!A:F";
-  const params = new URLSearchParams({ ranges: range, fields: "sheets(data(rowData(values(userEnteredValue,effectiveValue,effectiveFormat(numberFormat)))))" });
-  const response = await google<{ sheets: { data?: { rowData?: Row[] }[] }[] }>(access, id + "?" + params);
-  const rows = response.sheets[0]?.data?.[0]?.rowData ?? [];
+  const range = sheetRange(tab.title) + "!A:E";
+  const params = new URLSearchParams({
+    ranges: range, fields: "sheets(merges,data(columnMetadata(pixelSize),rowData(values(userEnteredValue,effectiveValue,note,effectiveFormat(numberFormat),userEnteredFormat(backgroundColor,backgroundColorStyle,horizontalAlignment,numberFormat,textFormat(bold))))))",
+  });
+  const response = await google<{ sheets: { merges?: Merge[]; data?: {
+    rowData?: Row[]; columnMetadata?: { pixelSize?: number }[];
+  }[] }[] }>(access, id + "?" + params);
+  const sheet = response.sheets[0];
+  const rows = sheet?.data?.[0]?.rowData ?? [];
   const header = Array.from({ length: 5 }, (_, i) => string(rows[0]?.values?.[i]?.effectiveValue).toLowerCase());
-  const markers = rows.flatMap((row, i) => string(row.values?.[5]?.userEnteredValue) === "DOMPI_RINGKASAN" ? [i] : []);
-  if (header.join("|") !== "item|outflow|via|inflow|via" || markers.length !== 1 || markers[0] < 1) {
-    throw review("Tab " + tab.title + " perlu header Item | Outflow | Via | Inflow | Via dan penanda DOMPI_RINGKASAN di kolom F.");
+  if (header.join("|") !== "item|outflow|via|inflow|via") {
+    throw review("Tab " + tab.title + " perlu header Item | Outflow | Via | Inflow | Via pada A1:E1.");
   }
-  return { rows, boundary: markers[0] };
+  const boundary = rows.findLastIndex(hasCellContent) + 1;
+  return { rows, boundary, rowCount: tab.gridProperties.rowCount, merges: sheet?.merges ?? [],
+    columns: sheet?.data?.[0]?.columnMetadata ?? [] };
+}
+
+export function sheetRange(title: string) { return "'" + title.replaceAll("'", "''") + "'"; }
+
+function hasCellContent(row?: Row) {
+  return row?.values?.some((cell) => Boolean(cell.userEnteredValue || cell.effectiveValue || cell.note)) ?? false;
+}
+
+export function overlapsMerge(data: Awaited<ReturnType<typeof grid>>, row: number) {
+  return data.merges.some((merge) => (merge.startColumnIndex ?? 0) < 5 &&
+    (merge.endColumnIndex ?? 5) > 0 && row >= (merge.startRowIndex ?? 0) &&
+    row < (merge.endRowIndex ?? data.rowCount));
+}
+
+export function isBlankTransactionRow(data: Awaited<ReturnType<typeof grid>>, row: number) {
+  return row > 0 && !hasCellContent(data.rows[row]) && !overlapsMerge(data, row);
+}
+
+export function clearEmptyDateHeading(data: Awaited<ReturnType<typeof grid>> & ReturnType<typeof scan>, clearing: Source) {
+  const { sheetId, row, snapshot } = clearing;
+  const heading = data.dates.findLast((candidate) => candidate.row < row);
+  if (!heading || heading.date !== snapshot.date) return [];
+  const end = data.dates.find((candidate) => candidate.row > heading.row)?.row ?? data.boundary;
+  for (let index = heading.row + 1; index < end; index++) {
+    if (index !== row && !isBlankTransactionRow(data, index)) return [];
+  }
+
+  const cells = data.rows[heading.row]?.values ?? [];
+  if (cells[0]?.userEnteredValue?.formulaValue || cells[0]?.note || hasCellContent({ values: cells.slice(1) })) return [];
+  const range = transactionRowRange(sheetId, heading.row);
+  const merged = overlapsMerge(data, heading.row);
+  if (merged && !isDateHeadingMerge(data, heading.row)) return [];
+  return [
+    ...(merged ? [{ unmergeCells: { range } }] : []),
+    { repeatCell: { range, cell: {}, fields: "userEnteredValue,userEnteredFormat" } },
+  ];
+}
+
+export function isDateHeadingMerge(data: Awaited<ReturnType<typeof grid>>, row: number) {
+  return data.merges.some((merge) => (merge.startRowIndex ?? 0) === row && merge.endRowIndex === row + 1 &&
+    (merge.startColumnIndex ?? 0) === 0 && merge.endColumnIndex === 5);
+}
+
+export function transactionPlacement(
+  data: Awaited<ReturnType<typeof grid>> & ReturnType<typeof scan>,
+  date: string,
+  taggedRows: ReadonlySet<number>,
+) {
+  const free = (row: number) => isBlankTransactionRow(data, row) && !taggedRows.has(row);
+  const blocks = data.dates.map((heading, index) => ({ ...heading, next: data.dates[index + 1]?.row }));
+  const matching = blocks.filter((block) => block.date === date);
+  const block = matching.find(({ row, next }) =>
+    data.entries.some((entry) => entry.row > row && entry.row < (next ?? data.boundary))) ?? matching[0];
+
+  if (block) {
+    const end = block.next ?? data.boundary;
+    for (let row = block.row + 1; row < end; row++) {
+      if (free(row)) return { row, heading: false, insert: false };
+    }
+    if (block.next !== undefined) return { row: block.next, heading: false, insert: true };
+  } else {
+    const next = blocks.find((candidate) => candidate.date > date);
+    if (next) return { row: next.row, heading: true, insert: true };
+  }
+
+  const heading = !block;
+  let row = data.boundary;
+  while (!free(row) || (heading && !free(row + 1))) row++;
+  return { row, heading, insert: false };
+}
+
+export function transactionRowRange(sheetId: number, row: number, endColumnIndex = 5) {
+  return { sheetId, startRowIndex: row, endRowIndex: row + 1, startColumnIndex: 0, endColumnIndex };
+}
+
+export function copyTransactionFormat(sourceSheet: number, sourceRow: number, targetSheet: number, targetRow: number, endRow = targetRow + 1) {
+  const source = transactionRowRange(sourceSheet, sourceRow);
+  const destination = { ...transactionRowRange(targetSheet, targetRow), endRowIndex: endRow };
+  return ["PASTE_FORMAT", "PASTE_DATA_VALIDATION"].map((pasteType) => ({
+    copyPaste: { source, destination, pasteType, pasteOrientation: "NORMAL" },
+  }));
+}
+
+export function insertedTransactionFormat(
+  data: Awaited<ReturnType<typeof grid>> & ReturnType<typeof scan>,
+  sheetId: number,
+  insertAt: number,
+  count: number,
+) {
+  const previous = data.entries.findLast((entry) => entry.row < insertAt && !overlapsMerge(data, entry.row));
+  const next = data.entries.find((entry) => entry.row >= insertAt && !overlapsMerge(data, entry.row));
+  const example = previous?.row ?? (next && next.row + count);
+  if (example === undefined) return [];
+  return copyTransactionFormat(sheetId, example, sheetId, insertAt + count - 1);
+}
+
+export function dateHeadingFormat(data: Awaited<ReturnType<typeof grid>>, headings: { row: number }[], sheetId: number, row: number, inserted = 0, sourceSheet = sheetId) {
+  const range = (index: number, endColumnIndex = 5) => transactionRowRange(sheetId, index, endColumnIndex);
+  const merged = new Set(data.merges.filter((merge) => (merge.startColumnIndex ?? 0) === 0 &&
+    merge.endColumnIndex === 5 && merge.endRowIndex === (merge.startRowIndex ?? 0) + 1)
+    .map((merge) => merge.startRowIndex ?? 0));
+  const source = headings
+    .filter(({ row: index }) => {
+      const format = data.rows[index]?.values?.[0]?.userEnteredFormat;
+      return (sourceSheet !== sheetId || inserted > 0 || index !== row) && merged.has(index) &&
+        (format?.textFormat?.bold || format?.backgroundColor || format?.backgroundColorStyle || format?.horizontalAlignment === "LEFT");
+    })
+    .sort((a, b) => Math.abs(a.row - row) - Math.abs(b.row - row))[0];
+  const numberFormat = source && data.rows[source.row]?.values?.[0]?.userEnteredFormat?.numberFormat;
+  return [
+    ...(source ? [{ copyPaste: {
+      source: transactionRowRange(sourceSheet, source.row < row ? source.row : source.row + inserted),
+      destination: range(row), pasteType: "PASTE_FORMAT", pasteOrientation: "NORMAL",
+    } }] : []),
+    { repeatCell: {
+      range: range(row, 1),
+      cell: { userEnteredFormat: {
+        numberFormat: numberFormat?.type === "DATE" ? numberFormat : { type: "DATE", pattern: "d mmm yyyy" },
+        ...(source ? {} : { horizontalAlignment: "LEFT", textFormat: { bold: true } }),
+      } },
+      fields: source ? "userEnteredFormat.numberFormat" :
+        "userEnteredFormat.numberFormat,userEnteredFormat.horizontalAlignment,userEnteredFormat.textFormat.bold",
+    } },
+  ];
 }
 
 function string(value?: Value) { return value?.stringValue?.trim() ?? ""; }
@@ -89,10 +241,10 @@ export function scan(data: Awaited<ReturnType<typeof grid>>, sheetId: number) {
   return { entries, dates };
 }
 
-export async function rowMetadata(access: string, id: string, key?: string) {
+export async function rowMetadata(access: string, id: string) {
   const response = await google<{ matchedDeveloperMetadata?: { developerMetadata: Metadata }[] }>(
     access, id + "/developerMetadata:search", {
-      dataFilters: [{ developerMetadataLookup: { locationType: "ROW", visibility: "PROJECT", ...(key ? { metadataKey: key } : {}) } }],
+      dataFilters: [{ developerMetadataLookup: { locationType: "ROW", visibility: "PROJECT" } }],
     },
   );
   return response.matchedDeveloperMetadata?.map(({ developerMetadata }) => developerMetadata)
@@ -110,9 +262,9 @@ export function removeMetadata(metadataId: number) {
   return { deleteDeveloperMetadata: { dataFilter: { developerMetadataLookup: { metadataId } } } };
 }
 
-export function writeRows(sheetId: number, rowIndex: number, values: (Value | null)[][]) {
+export function writeRows(sheetId: number, rowIndex: number, values: (Value | null)[][], columnIndex = 0) {
   return { updateCells: {
-    start: { sheetId, rowIndex, columnIndex: 0 }, fields: "userEnteredValue",
+    start: { sheetId, rowIndex, columnIndex }, fields: "userEnteredValue",
     rows: values.map((line) => ({ values: line.map((value) => value ? { userEnteredValue: value } : {}) })),
   } };
 }
@@ -120,17 +272,11 @@ export function writeRows(sheetId: number, rowIndex: number, values: (Value | nu
 export function transactionCells(transaction: Transaction) {
   const note = transaction.note ? { stringValue: transaction.note } : null;
   const value = { numberValue: transaction.amount };
-  const account = { stringValue: transaction.account };
+  const account = { stringValue: transaction.kind === "investment" ? "Alokasi Investasi" : transaction.account };
   return transaction.kind === "income" ? [note, null, null, value, account] : [note, value, account, null, null];
 }
 
 export const emptyCells = [null, null, null, null, null];
 export function equalSnapshot(left: Snapshot, right?: Snapshot) {
   return left.date === right?.date && JSON.stringify(left.cells) === JSON.stringify(right.cells);
-}
-
-export function assertTemplate(data: Awaited<ReturnType<typeof grid>>) {
-  if (data.rows.slice(1, data.boundary).some((row) => row.values?.slice(0, 5).some((cell) => cell.userEnteredValue))) {
-    throw review("Kosongkan area transaksi pada tab templat sebelum penanda ringkasan.");
-  }
 }

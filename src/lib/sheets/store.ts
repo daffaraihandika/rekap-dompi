@@ -1,11 +1,11 @@
 import "server-only";
 import type { PoolClient } from "pg";
+import type { Snapshot, Source } from "./layout";
 
 export type Connection = {
   credential: string;
   spreadsheet_id: string | null;
   title: string | null;
-  template_id: number | null;
   periods: Record<string, number>;
   active: boolean;
   last_synced_at: string | null;
@@ -19,7 +19,7 @@ export async function getConnection(client: PoolClient, userId: string, lock = f
 }
 
 export async function enqueueSheetTransaction(client: PoolClient, userId: string, id: string, allowInsert: boolean) {
-  await client.query(
+  const queued = await client.query(
     `INSERT INTO public.google_sheet_jobs (user_id, transaction_id, allow_insert)
      SELECT user_id, $2, $3 FROM public.google_sheet_connections WHERE user_id = $1 AND active
      ON CONFLICT (user_id, transaction_id) DO UPDATE SET
@@ -28,9 +28,44 @@ export async function enqueueSheetTransaction(client: PoolClient, userId: string
        source = google_sheet_jobs.source || '{"apply":true}'::jsonb`,
     [userId, id, allowInsert],
   );
+  return Boolean(queued.rowCount);
 }
 
 export type Transaction = { id: string; date: string; kind: string; note: string; amount: number; account: string };
+
+export async function saveSheetSnapshots(client: PoolClient, userId: string, entries: {
+  transactionId: string; sheetId: number; snapshot: Snapshot;
+}[]) {
+  await client.query(
+    `INSERT INTO public.google_sheet_rows (user_id, transaction_id, sheet_id, snapshot)
+     SELECT $1, r."transactionId", r."sheetId", r.snapshot
+     FROM jsonb_to_recordset($2::jsonb) AS r("transactionId" uuid, "sheetId" integer, snapshot jsonb)
+     ON CONFLICT (user_id, transaction_id) DO UPDATE SET sheet_id = excluded.sheet_id, snapshot = excluded.snapshot`,
+    [userId, JSON.stringify(entries)],
+  );
+}
+
+export async function enqueueSheetLink(client: PoolClient, userId: string, id: string, source: Source & { apply: boolean }) {
+  await client.query(
+    `INSERT INTO public.google_sheet_jobs (user_id, transaction_id, source) VALUES ($1, $2, $3)
+     ON CONFLICT (user_id, transaction_id) DO UPDATE SET source = excluded.source, revision = gen_random_uuid(),
+       allow_insert = false, status = 'pending', attempts = 0, next_attempt_at = now(), error = NULL`,
+    [userId, id, JSON.stringify(source)],
+  );
+}
+
+export async function liveSheetTransactionKeys(client: PoolClient, userId: string, keys: string[]) {
+  if (!keys.length) return new Set<string>();
+  const { rows } = await client.query<{ key: string }>(
+    `SELECT 'rekap_dompi_' || transaction_id::text AS key FROM (
+       SELECT id AS transaction_id FROM public.transactions WHERE user_id = $1
+       UNION ALL
+       SELECT transaction_id FROM public.google_sheet_jobs WHERE user_id = $1
+     ) owners WHERE 'rekap_dompi_' || transaction_id::text = ANY($2::text[])`,
+    [userId, keys],
+  );
+  return new Set(rows.map(({ key }) => key));
+}
 
 export async function sheetTransactions(client: PoolClient, userId: string, id?: string) {
   const { rows } = await client.query<Transaction>(

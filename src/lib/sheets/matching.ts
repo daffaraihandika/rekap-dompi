@@ -6,7 +6,10 @@ import { grid, rowMetadata, scan, transactionKey, workbook } from "./layout";
 import { sheetTransactions, type Connection, type Transaction } from "./store";
 
 function signature(transaction: Omit<Transaction, "id">) {
-  return JSON.stringify([transaction.date, transaction.kind, transaction.amount, transaction.account.trim().toLowerCase(), transaction.note.trim()]);
+  const investment = transaction.kind === "investment" || transaction.kind === "investment_pending";
+  const kind = investment ? "investment" : transaction.kind;
+  const account = investment ? "alokasi investasi" : transaction.account.trim().toLowerCase();
+  return JSON.stringify([transaction.date, kind, transaction.amount, account, transaction.note.trim()]);
 }
 
 export async function compareRows(client: PoolClient, userId: string, access: string, connection: Connection) {

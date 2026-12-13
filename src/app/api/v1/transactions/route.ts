@@ -6,6 +6,9 @@ import { lockFinance } from "@/lib/finance/accounts";
 import { listAssets } from "@/lib/finance/portfolio";
 import { saveFinanceTransaction } from "@/lib/finance/transactions";
 import { enqueueSheetTransaction } from "@/lib/sheets/store";
+import { scheduleSheetSync } from "@/lib/sheets/schedule";
+
+export const maxDuration = 60;
 
 const kinds = ["income", "expense", "investment", "investment_pending"] as const;
 const transactionInput = z.object({
@@ -59,7 +62,7 @@ export const GET = authenticatedApi(async (request, { user }) => {
 
 export const POST = authenticatedApi(async (request, { user }) => {
   const input = await readJson(request, transactionInput);
-  return withUserDatabase(user, async (client) => {
+  const syncId = await withUserDatabase(user, async (client) => {
     await lockFinance(client, user.id);
     let saved;
     if (input.id) {
@@ -92,18 +95,20 @@ export const POST = authenticatedApi(async (request, { user }) => {
       assetId: input.kind === "investment" ? input.assetId ?? null : null,
       date: history?.occurred_on ?? input.date, amount: history?.amount_idr ?? input.amount, note,
     });
-    await enqueueSheetTransaction(client, user.id, id, !input.id);
-    return ok({ saved: true }, input.id ? 200 : 201);
+    return await enqueueSheetTransaction(client, user.id, id, !input.id) ? id : undefined;
   });
+  if (syncId) scheduleSheetSync(user.id, syncId);
+  return ok({ saved: true }, input.id ? 200 : 201);
 });
 
 export const DELETE = authenticatedApi(async (request, { user }) => {
   const { id } = await readJson(request, z.object({ id: z.uuid() }));
-  return withUserDatabase(user, async (client) => {
+  const queued = await withUserDatabase(user, async (client) => {
     await lockFinance(client, user.id);
     const result = await client.query("DELETE FROM public.transactions WHERE user_id = $1 AND id = $2", [user.id, id]);
     if (!result.rowCount) throw new ApiError(404, "TRANSACTION_NOT_FOUND", "Transaksi tidak ditemukan.");
-    await enqueueSheetTransaction(client, user.id, id, false);
-    return ok({ deleted: true });
+    return enqueueSheetTransaction(client, user.id, id, false);
   });
+  if (queued) scheduleSheetSync(user.id, id);
+  return ok({ deleted: true });
 });

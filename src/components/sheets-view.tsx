@@ -7,7 +7,7 @@ const rupiah = new Intl.NumberFormat("id-ID", { style: "currency", currency: "ID
 type Tab = { sheetId: number; title: string };
 type Status = {
   available: boolean; authorized: boolean; active: boolean; id?: string; title?: string;
-  template?: number; periods?: Record<string, number>; periodStartDay: number; lastSyncedAt?: string;
+  periods?: Record<string, number>; periodStartDay: number; lastSyncedAt?: string;
   jobs?: { id: string; status: "pending" | "review"; error?: string }[];
 };
 type Transaction = { id: string; date: string; note: string; kind: string; account: string; amount: number };
@@ -60,7 +60,6 @@ function describe(row: Omit<Transaction, "id">) {
 export function SheetsView({ imported, oauthFailed }: { imported: boolean; oauthFailed: boolean }) {
   const [status, setStatus] = useState<Status>();
   const [tabs, setTabs] = useState<Tab[]>([]);
-  const [template, setTemplate] = useState("");
   const [periods, setPeriods] = useState<Record<number, string>>({});
   const [preview, setPreview] = useState<Preview>();
   const [target, setTarget] = useState("");
@@ -91,13 +90,15 @@ export function SheetsView({ imported, oauthFailed }: { imported: boolean; oauth
   }
 
   async function selectFile(id: string) {
-    const result = await request<{ tabs: Tab[] }>(endpoint, { action: "select", id });
+    const result = await request<{ tabs: Tab[]; suggestion: { periodDay: number; dates: Record<number, string>; detected: number } }>(
+      endpoint, { action: "select", id },
+    );
     const state = await request<Status>(endpoint);
     setStatus(state);
     setTabs(result.tabs);
-    setTemplate(state.template == null ? "" : String(state.template));
-    setPeriodDay(state.periodStartDay);
-    setPeriods(Object.fromEntries(Object.entries(state.periods ?? {}).map(([date, sheetId]) => [sheetId, date])));
+    setPeriodDay(result.suggestion.periodDay);
+    setPeriods(result.suggestion.dates);
+    if (result.suggestion.detected) setNotice("Tanggal terisi otomatis untuk " + result.suggestion.detected + " tab. Periksa sebelum menyimpan.");
     setPreview(undefined);
   }
 
@@ -169,30 +170,25 @@ export function SheetsView({ imported, oauthFailed }: { imported: boolean; oauth
       {!!tabs.length && <form className="finance-feature-panel finance-form sheets-form" onSubmit={(event) => {
         event.preventDefault();
         void run(async () => {
-          const selected = Object.entries(periods).filter(([id, date]) => id !== template && date);
+          const selected = Object.entries(periods).filter(([, date]) => date);
           const mapping = Object.fromEntries(selected.map(([id, date]) => [date, Number(id)]));
           if (Object.keys(mapping).length !== selected.length) throw new Error("Satu tanggal awal periode hanya bisa dipakai oleh satu tab.");
-          await request(endpoint, { action: "configure", template: Number(template), periods: mapping, periodDay });
+          await request(endpoint, { action: "configure", periods: mapping, periodDay });
           setStatus(await request<Status>(endpoint));
           setPreview(await request<Preview>(endpoint, { action: "preview" }));
         });
       }}>
-        <h2>Templat dan periode</h2>
+        <h2>Tab dan periode</h2>
         <label>Hari awal periode<input type="number" min="1" max="31" required value={periodDay}
           onChange={(event) => setPeriodDay(Number(event.target.value))} /></label>
-        <p className="hint">Hari awal ini juga dipakai untuk rekap di Beranda. Isi tanggal awal untuk setiap tab yang ingin dipakai.</p>
-        <p className="hint">Pada setiap tab pilihan, isi DOMPI_RINGKASAN di kolom F pada baris pertama ringkasan. Area transaksi di tab templat harus kosong.</p>
-        <label>Tab templat<select required value={template} onChange={(event) => setTemplate(event.target.value)}>
-          <option value="">Pilih templat kosong</option>
-          {tabs.map((tab) => <option key={tab.sheetId} value={tab.sheetId}>{tab.title}</option>)}
-        </select></label>
-        <div className="sheets-periods">{tabs.filter((tab) => String(tab.sheetId) !== template).map((tab) =>
+        <p className="hint">Tanggal terisi dari nama tab yang dikenali. Kamu bisa memperbaikinya jika perlu. Hari awal juga dipakai untuk periode berjalan di Beranda.</p>
+        <div className="sheets-periods">{tabs.map((tab) =>
           <label key={tab.sheetId}>{tab.title}<input type="date" value={periods[tab.sheetId] ?? ""}
             onChange={(event) => setPeriods({ ...periods, [tab.sheetId]: event.target.value })} /></label>)}</div>
         <button className="primary-button" disabled={busy}>Simpan dan lihat pratinjau</button>
       </form>}
 
-      {status.template != null && <section className="finance-feature-panel" aria-labelledby="sheets-match">
+      {!!Object.keys(status.periods ?? {}).length && <section className="finance-feature-panel" aria-labelledby="sheets-match">
         <h2 id="sheets-match">Penautan transaksi</h2>
         <div className="finance-feature-toolbar">
           <button className="finance-outline" disabled={busy} onClick={() => run(async () => {
