@@ -17,6 +17,10 @@ const config: NextConfig = {
         source: "/:flow(verifikasi-email|atur-ulang-kata-sandi)",
         headers: [{ key: "Cache-Control", value: "private, no-store" }],
       },
+      {
+        source: "/akun/google-sheets",
+        headers: [{ key: "Referrer-Policy", value: "strict-origin-when-cross-origin" }],
+      },
     ];
   },
 };

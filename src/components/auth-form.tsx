@@ -88,7 +88,7 @@ export function AuthForm({ flow, tokenHash }: { flow: Flow; tokenHash: string })
         return;
       }
       if (flow === "masuk") {
-        router.replace("/akun");
+        router.replace("/beranda");
         return;
       }
       if (needsToken) window.history.replaceState(null, "", window.location.pathname);
