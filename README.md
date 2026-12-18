@@ -5,7 +5,7 @@ Fitur akun memakai Next.js, Supabase Auth, dan PostgreSQL. Antarmuka web memangg
 ## Setup database dan autentikasi
 
 1. Gunakan Node.js 22 atau lebih baru. Buka folder proyek dan jalankan `npm ci`.
-2. Buat proyek Supabase yang kosong. Buka **SQL Editor**, lalu jalankan isi `supabase/migrations/20261209000000_create_profiles.sql` satu kali. Migrasi ini membuat tabel profil, aturan baca per pemilik, dan trigger yang mengisi profil saat pendaftaran.
+2. Buat proyek Supabase yang kosong. Isi koneksi PostgreSQL seperti petunjuk di bawah; tabel aplikasi disinkronkan otomatis dari model TypeScript.
 3. Salin `.env.example` ke `.env.local` dengan `Copy-Item .env.example .env.local`. Isi `SUPABASE_URL` dan `SUPABASE_PUBLISHABLE_KEY` dari dialog **Connect** proyek Supabase. Gunakan kunci **Publishable**. Biarkan `APP_URL=http://localhost:3000` untuk pengujian lokal.
 4. Di **Authentication → Sign In / Providers → Email**, aktifkan login email, pendaftaran, dan **Confirm email**. Untuk nilai minimum yang konsisten, atur panjang minimum kata sandi ke 7.
 5. Di **Authentication → URL Configuration**, set **Site URL** ke nilai `APP_URL`. Pakai alamat yang sama saat membuka web, termasuk port.
@@ -26,24 +26,29 @@ Fitur akun memakai Next.js, Supabase Auth, dan PostgreSQL. Antarmuka web memangg
    Untuk mengirim email ke pengguna di luar tim proyek, siapkan [SMTP khusus di Supabase](https://supabase.com/docs/guides/auth/auth-smtp). Saat deploy, set `APP_URL` dan **Site URL** ke origin HTTPS aplikasi.
 7. Jalankan `npm run dev` dan buka `http://localhost:3000`. Daftar, buka tautan verifikasi, masuk, cek halaman Akun, lalu uji keluar dan reset kata sandi.
 
-Jika proyek database dikelola dengan Supabase CLI, terapkan migrasi yang sama lewat `npx supabase link --project-ref REF_PROYEK` dan `npx supabase db push`. Pilih jalur SQL Editor atau CLI untuk migrasi awal agar migrasi tidak diterapkan dua kali.
+Struktur aplikasi dibuat otomatis sebelum `npm run dev`, `npm run build`, dan `npm start`. Tidak perlu menjalankan SQL satu per satu. Jalankan perintah npm tersebut saat deploy; `next dev`, `next build`, dan `next start` secara langsung tidak menjalankan sinkronisasi.
 
 ## Koneksi PostgreSQL untuk backend
 
 Di Supabase, buka **Connect** dan salin URI **Transaction pooler**. Isi `DATABASE_URL` pada `.env.local` dengan URI tersebut dan kata sandi database proyek. Enkode karakter khusus pada kata sandi sebagai URL. Gunakan TLS dengan `sslmode=verify-full`. Variabel ini khusus server.
 
-Untuk database yang sudah menjalankan migrasi sebelumnya, siapkan variabel tersebut dan terapkan migrasi `00005` saat berganti ke versi aplikasi ini. Migrasi menghapus RPC serta trigger aplikasi lama dan mempertahankan tabel, data, serta constraint. Backend memakai peran terbatas dengan RLS setelah mengautentikasi pengguna lewat Supabase Auth. Profil baru dibuat saat pengguna terverifikasi pertama kali mengakses API profil atau Beranda.
+## Sinkronisasi skema dari model
+
+Sumber skema adalah `src/db/schema.ts`: tabel, kolom, default, constraint, indeks, sequence, dan kebijakan RLS didefinisikan dengan Drizzle. Tidak ada file SQL, folder migrations, snapshot, atau tabel riwayat migrasi. Drizzle Kit `push` membandingkan model dengan database lalu menerapkan perbedaannya secara langsung. Ubah model tersebut, kemudian jalankan aplikasi atau `npm run db:sync`.
+
+`src/db/access.ts` menyatakan hak akses terkini dan atribut foreign key deferred yang belum didukung model Drizzle. Sinkronisasi menyiapkan role backend, menyelaraskan skema, lalu menerapkan ulang izin akses. Advisory lock menyerialkan proses sinkronisasi yang dijalankan melalui script proyek, termasuk melalui transaction pooler. Drizzle CLI menggunakan koneksi terpisah; seluruh proses bukan satu transaksi atomik. Jika proses terputus, perbaiki kegagalannya dan jalankan ulang sebelum melayani request.
+
+Sinkronisasi hanya mengelola tabel model aplikasi pada schema public; `tablesFilter` di `drizzle.config.ts` diturunkan otomatis dari model. Saat menambah model tabel baru, nyatakan RLS pada model dan tambahkan aturan izin aksesnya di `src/db/access.ts`. Auth dan Storage bawaan Supabase tidak dikelola. Pengaturan provider, template email, redirect URL, dan SMTP tetap melalui dashboard Supabase.
+
+Script tidak menggunakan `--force`. Perubahan yang berpotensi menghapus data atau ambigu seperti rename mungkin memerlukan konfirmasi Drizzle; selesaikan melalui `npm run db:sync` sebelum deployment otomatis. Hindari menganggap rename kolom sebagai penambahan dan penghapusan tanpa memindahkan data terlebih dahulu. Penghapusan tabel dari daftar model tidak otomatis membersihkan tabel yang sudah dikeluarkan dari `tablesFilter`.
+
+Backend tetap memakai query SQL PostgreSQL dan role terbatas dengan RLS setelah autentikasi Supabase Auth. Profil dibuat saat pengguna terverifikasi mengakses API. Untuk TLS `verify-full`, gunakan CA yang dipercaya driver; jika memakai `sslrootcert`, path sertifikat harus tersedia pada mesin deployment.
+
+Pemeriksaan integrasi database: `npm run test:db`. Tes memakai koneksi pada environment server atau `.env.local` dan membatalkan seluruh data uji melalui rollback.
 
 ## Onboarding dan Beranda
 
-Jika tabel profil sudah ada, jalankan migrasi berikut dari folder `supabase/migrations` secara berurutan di **SQL Editor**:
-
-1. `20261209000001_add_onboarding_completed_at_to_profiles.sql`
-2. `20261209000002_create_onboarding_finances.sql`
-3. `20261209000003_validate_onboarding_account_names.sql`
-4. `20261209000005_move_business_logic_to_nextjs.sql`
-
-Lewati migrasi yang sudah diterapkan. Untuk setup manual lewat SQL Editor, migrasi 00005 bisa langsung dijalankan setelah 00003, baik 00004 sudah diterapkan maupun belum. Jika menggunakan Supabase CLI, biarkan CLI menjalankan urutan migrasi yang tercatat. Proyek baru perlu menjalankan migrasi pembuatan profil terlebih dahulu. Setelah masuk, buka **Mulai mencatat**, **Impor dari Excel**, atau **Lewati dulu**.
+Skema onboarding disiapkan otomatis dari model. Setelah masuk, buka **Mulai mencatat**, **Impor dari Excel**, atau **Lewati dulu**.
 
 Impor mendukung tab dengan header di baris pertama `Item | Outflow | Via | Inflow | Via` dan baris tanggal di kolom Item. Nama akun diambil dari kolom Via. Periksa pratinjau sebelum menyimpan. Batasnya 2 MB dan 5.000 transaksi per file. File yang sama hanya disimpan sekali untuk tiap pengguna.
 
@@ -74,13 +79,13 @@ npm run build
 
 ## Riwayat dan Portofolio
 
-Jalankan `20261210000006_investment_portfolio.sql` setelah `00005` sebelum memakai Riwayat dan Portofolio. Uji terlebih dahulu pada database salinan. Migrasi menandai transaksi lama dengan akun bernama Alokasi Investasi agar bisa ditinjau. Jalankan juga `20261210000007_manage_portfolio_assets.sql` untuk mengaktifkan pengarsipan dan hapus permanen aset.
+Skema Riwayat dan Portofolio, termasuk pengarsipan aset dan urutan alokasi investasi, disiapkan otomatis dari model.
 
 Buka **Riwayat** untuk mencatat atau memetakan rekening sumber dan aset tujuan dari transaksi impor. Buka **Portofolio** untuk membuat aset dan memasukkan nilai pada tanggal tertentu. Menyimpan nilai di tanggal yang sama memperbarui penilaian hari itu. Beranda menghitung alokasi dalam periode aktif sesuai tanggal mulai pada profil dan kas berdasarkan transaksi terkonfirmasi.
 
 ## Sinkronisasi Google Sheets
 
-1. Jalankan migrasi `20261210000008_google_sheets_sync.sql` di Supabase setelah `00007`. Migrasi diperlukan sebelum menjalankan versi aplikasi ini karena penyimpanan transaksi memeriksa koneksi Sheets.
+1. Jalankan aplikasi agar sinkronisasi model menyiapkan tabel Google Sheets.
 2. Di Google Cloud, aktifkan Google Sheets API, Google Picker API, dan Google Drive API. Buat klien OAuth jenis **Web application** dan masukkan origin `APP_URL` serta redirect URI `APP_URL/api/v1/sheets/oauth`. Konfigurasikan layar persetujuan OAuth dan tambahkan akun Google sebagai pengguna uji jika aplikasi masih dalam mode pengujian. Buat API key untuk Picker. Pada pembatasan **Websites**, tambahkan origin aplikasi dengan akhiran `/*` dan `https://docs.google.com/*`. Pada **API restrictions**, pilih Google Picker API dan Google Drive API.
 3. Salin variabel `GOOGLE_*` dari `.env.example` ke `.env.local` dan ke konfigurasi server produksi. Isi nomor project Google Cloud, ID dan secret OAuth, serta API key Picker. Buat dua nilai acak yang berbeda dengan menjalankan perintah berikut dua kali. Isi hasil pertama sebagai `GOOGLE_TOKEN_ENCRYPTION_KEY` dan hasil kedua sebagai `GOOGLE_SHEETS_WORKER_SECRET`. Simpan kunci enkripsi yang sama selama kredensial masih digunakan.
 
@@ -97,4 +102,4 @@ Jika sel transaksi di Google Sheets telah diubah manual, buka pratinjau dan konf
 
 Untuk mengambil perubahan dari tab yang terhubung, buka **Akun saya → Google Sheets → Cek perubahan dari Google Sheets**. Tinjau baris baru, perubahan transaksi tertaut, dan baris yang hilang. Pilih perubahan yang ingin disimpan, lalu tekan **Terapkan pilihan**. Baris yang cocok dengan transaksi Dompi yang belum tertaut perlu dipasangkan lebih dulu. Alokasi investasi baru muncul di antrean tinjauan Portofolio. Penghapusan transaksi dari Dompi memerlukan konfirmasi.
 
-Untuk mulai ulang setelah impor yang keliru, jalankan migrasi `20261211000009_grant_finance_reset.sql` setelah `00008`. Di bagian bawah Beranda, pilih **Hapus semua data keuangan**. Reset menghapus transaksi, akun keuangan, aset dan penilaian, serta riwayat impor milik pengguna yang sedang masuk. Setelah impor ulang, periksa kembali pasangan baris sebelum mengaktifkan sinkronisasi Google Sheets.
+Untuk mulai ulang setelah impor yang keliru, izin reset sudah disiapkan otomatis. Di bagian bawah Beranda, pilih **Hapus semua data keuangan**. Reset menghapus transaksi, akun keuangan, aset dan penilaian, serta riwayat impor milik pengguna yang sedang masuk. Setelah impor ulang, periksa kembali pasangan baris sebelum mengaktifkan sinkronisasi Google Sheets.

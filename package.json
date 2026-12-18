@@ -10,11 +10,19 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "predev": "tsx scripts/sync-db.ts",
+    "prebuild": "tsx scripts/sync-db.ts",
+    "prestart": "tsx scripts/sync-db.ts",
+    "db:sync": "tsx scripts/sync-db.ts",
+    "test:db": "node --env-file-if-exists=.env.local --import tsx --test scripts/db.test.ts"
   },
   "dependencies": {
+    "@next/env": "16.5.1",
     "@supabase/ssr": "0.12.7",
     "@supabase/supabase-js": "2.120.0",
+    "drizzle-kit": "0.31.11",
+    "drizzle-orm": "0.45.4",
     "exceljs": "4.4.0",
     "lucide-react": "1.89.0",
     "next": "16.5.1",
@@ -22,6 +30,7 @@
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-toastify": "^11.0.5",
+    "tsx": "4.23.16",
     "zod": "4.6.7"
   },
   "devDependencies": {
