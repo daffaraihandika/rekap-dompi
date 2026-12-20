@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "react-toastify";
+import { FinanceDeleteDialog, FinanceToasts } from "@/components/finance-actions";
 
 type Account = { email: string; profile: { display_name: string; period_start_day: number } };
 
@@ -10,9 +12,31 @@ export function AccountView() {
   const [account, setAccount] = useState<Account>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const [pending, setPending] = useState(false);
   const [savingPeriod, setSavingPeriod] = useState(false);
   const [periodNotice, setPeriodNotice] = useState("");
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetError, setResetError] = useState("");
+
+  async function resetFinances() {
+    if (resetting) return;
+    setResetting(true);
+    setResetError("");
+    try {
+      const response = await fetch("/api/v1/beranda/reset", {
+        method: "DELETE", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmation: "HAPUS" }),
+      });
+      if (response.status === 401) { router.replace("/masuk"); return; }
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error?.message ?? "Data keuangan gagal dihapus.");
+      setConfirmReset(false);
+      setPeriodNotice("");
+      toast.success("Data keuangan sudah dihapus. Kamu bisa menyiapkan ulang keuangan dari Beranda.");
+    } catch (failure) {
+      setResetError(failure instanceof Error ? failure.message : "Data keuangan gagal dihapus.");
+    } finally { setResetting(false); }
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -36,30 +60,18 @@ export function AccountView() {
     return () => controller.abort();
   }, [router, attempt]);
 
-  async function logout() {
-    setPending(true);
-    setError("");
-    try {
-      const response = await fetch("/api/v1/auth/logout", { method: "POST" });
-      if (!response.ok) throw new Error();
-      router.replace("/masuk");
-    } catch {
-      setError("Gagal keluar. Coba lagi.");
-      setPending(false);
-    }
-  }
-
   return (
-    <section className="auth-content" aria-labelledby="account-title">
-      <h1 id="account-title">Akun saya</h1>
+    <section className="account-settings" aria-labelledby="account-title">
+      <h1 id="account-title">Setting</h1>
       {error && <p className="notice-error" role="alert">{error}</p>}
       {account ? (
-        <div className="auth-form">
+        <div className="account-settings-content">
+          <section className="finance-feature-panel"><h2>Profil</h2>
           <dl className="account-details">
             <dt>Nama</dt><dd>{account.profile.display_name}</dd>
             <dt>Email</dt><dd>{account.email}</dd>
-          </dl>
-          <form className="auth-form" onSubmit={async (event) => {
+          </dl></section>
+          <form className="finance-feature-panel finance-form" onSubmit={async (event) => {
             event.preventDefault();
             const periodStartDay = Number(new FormData(event.currentTarget).get("periodStartDay"));
             setSavingPeriod(true);
@@ -79,6 +91,7 @@ export function AccountView() {
               setError(failure instanceof Error ? failure.message : "Hari awal periode gagal disimpan.");
             } finally { setSavingPeriod(false); }
           }}>
+            <h2>Periode transaksi</h2>
             <label>Hari awal periode<input name="periodStartDay" type="number" min="1" max="31" required
               aria-describedby="period-start-hint" defaultValue={account.profile.period_start_day} disabled={savingPeriod} /></label>
             <p id="period-start-hint" className="hint">Pilih tanggal 25 untuk periode seperti 25 Nov–24 Des. Untuk bulan yang lebih pendek, gunakan hari terakhir bulan itu.</p>
@@ -87,16 +100,24 @@ export function AccountView() {
           </form>
           {/* Load the Google Picker page with its own document referrer policy. */}
           {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-          <a className="inline-link" href="/akun/google-sheets">Hubungkan Google Sheets</a>
-          <button className="primary-button" type="button" disabled={pending} onClick={logout}>
-            {pending ? "Sedang keluar…" : "Keluar"}
-          </button>
+          <a className="finance-outline account-sheets-link" href="/akun/google-sheets">Pengaturan Google Sheets</a>
+          <section className="finance-reset" aria-labelledby="finance-reset-title">
+            <h2 id="finance-reset-title">Data keuangan</h2>
+            <p className="hint">Mulai ulang pencatatan dengan menghapus seluruh data keuangan di Rekap Dompi</p>
+            <button className="finance-outline" type="button" disabled={resetting}
+              onClick={() => { setResetError(""); setConfirmReset(true); }}>Hapus semua data keuangan</button>
+          </section>
         </div>
       ) : error ? (
         <button className="primary-button" type="button" onClick={() => { setError(""); setAttempt(attempt + 1); }}>
           Coba lagi
         </button>
       ) : <p className="intro" role="status">Memuat akun…</p>}
+      {confirmReset && <FinanceDeleteDialog title="Hapus semua data keuangan?"
+        description="Semua transaksi, akun keuangan, aset, penilaian, dan riwayat impor di Rekap Dompi akan dihapus permanen. Sinkronisasi Google Sheets dijeda agar kamu bisa menautkan ulang data setelah impor."
+        busy={resetting} error={resetError} confirmationText="HAPUS"
+        cancel={() => { setConfirmReset(false); setResetError(""); }} confirm={resetFinances} />}
+      <FinanceToasts />
     </section>
   );
 }

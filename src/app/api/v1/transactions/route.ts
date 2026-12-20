@@ -11,7 +11,7 @@ import { scheduleSheetSync } from "@/lib/sheets/schedule";
 export const maxDuration = 60;
 
 const kinds = ["income", "expense", "investment", "investment_pending"] as const;
-const transactionInput = z.object({
+const transactionFields = z.object({
   id: z.uuid().optional(),
   kind: z.enum(["income", "expense", "investment"]),
   accountId: z.uuid(),
@@ -19,7 +19,12 @@ const transactionInput = z.object({
   date: z.iso.date(),
   amount: z.number().int().min(1).max(1e12),
   note: z.string().trim().max(255),
-}).refine((input) => input.kind !== "investment" || !!input.assetId, { message: "Pilih aset tujuan.", path: ["assetId"] });
+});
+const investmentRequired = (input: z.infer<typeof transactionFields>) => input.kind !== "investment" || !!input.assetId;
+const investmentError = { message: "Pilih aset tujuan.", path: ["assetId"] };
+const transactionInput = transactionFields.refine(investmentRequired, investmentError);
+const createInput = transactionFields.omit({ id: true }).strict().refine(investmentRequired, investmentError);
+const saveInput = z.union([transactionInput, z.object({ transactions: z.array(createInput).min(1).max(50) })]);
 
 const filters = z.object({
   from: z.iso.date().optional(),
@@ -61,44 +66,51 @@ export const GET = authenticatedApi(async (request, { user }) => {
 });
 
 export const POST = authenticatedApi(async (request, { user }) => {
-  const input = await readJson(request, transactionInput);
-  const syncId = await withUserDatabase(user, async (client) => {
+  const payload = await readJson(request, saveInput, 65536);
+  const inputs: z.infer<typeof transactionInput>[] = "transactions" in payload ? payload.transactions : [payload];
+  const syncIds = await withUserDatabase(user, async (client) => {
     await lockFinance(client, user.id);
-    let saved;
-    if (input.id) {
-      const result = await client.query("SELECT kind, account_id, asset_id, occurred_on::text, amount_idr FROM public.transactions WHERE user_id = $1 AND id = $2", [user.id, input.id]);
-      saved = result.rows[0];
-      if (!saved) throw new ApiError(404, "TRANSACTION_NOT_FOUND", "Transaksi tidak ditemukan.");
-      if (saved.kind === "investment_pending" && input.kind !== "investment") {
-        throw new ApiError(422, "ALLOCATION_REQUIRED", "Pilih akun sumber dan aset tujuan untuk alokasi ini.");
+    const queued: string[] = [];
+    for (const [index, input] of inputs.entries()) {
+      const rowMessage = (message: string) => inputs.length > 1 ? "Transaksi " + (index + 1) + " · " + message : message;
+      let saved;
+      if (input.id) {
+        const result = await client.query("SELECT kind, account_id, asset_id, occurred_on::text, amount_idr FROM public.transactions WHERE user_id = $1 AND id = $2", [user.id, input.id]);
+        saved = result.rows[0];
+        if (!saved) throw new ApiError(404, "TRANSACTION_NOT_FOUND", "Transaksi tidak ditemukan.");
+        if (saved.kind === "investment_pending" && input.kind !== "investment") {
+          throw new ApiError(422, "ALLOCATION_REQUIRED", "Pilih akun sumber dan aset tujuan untuk alokasi ini.");
+        }
       }
-    }
-    const { rows: [account] } = await client.query(
-      `SELECT archived_at FROM public.accounts WHERE user_id = $1 AND id = $2
-       AND lower(btrim(name)) <> 'alokasi investasi'`, [user.id, input.accountId],
-    );
-    if (!account || (account.archived_at && saved?.account_id !== input.accountId)) {
-      throw new ApiError(422, "INVALID_ACCOUNT", "Pilih akun keuangan aktif.");
-    }
-    let note = input.note;
-    if (input.kind === "investment") {
-      const { rows: [asset] } = await client.query<{ name: string }>(
-        "SELECT name FROM public.assets WHERE user_id = $1 AND id = $2 AND (archived_at IS NULL OR id = $3)",
-        [user.id, input.assetId, saved?.asset_id ?? null],
+      const { rows: [account] } = await client.query(
+        `SELECT archived_at FROM public.accounts WHERE user_id = $1 AND id = $2
+         AND lower(btrim(name)) <> 'alokasi investasi'`, [user.id, input.accountId],
       );
-      if (!asset) throw new ApiError(422, "INVALID_ASSET", "Pilih aset tujuan.");
-      note = asset.name;
+      if (!account || (account.archived_at && saved?.account_id !== input.accountId)) {
+        throw new ApiError(422, "INVALID_ACCOUNT", rowMessage("Pilih akun keuangan aktif."));
+      }
+      let note = input.note;
+      if (input.kind === "investment") {
+        const { rows: [asset] } = await client.query<{ name: string }>(
+          "SELECT name FROM public.assets WHERE user_id = $1 AND id = $2 AND (archived_at IS NULL OR id = $3)",
+          [user.id, input.assetId, saved?.asset_id ?? null],
+        );
+        if (!asset) throw new ApiError(422, "INVALID_ASSET", rowMessage("Pilih aset tujuan."));
+        note = asset.name;
+      }
+      const history = saved?.kind === "investment_pending" ? saved : null;
+      const id = await saveFinanceTransaction(client, user.id, {
+        id: input.id, kind: input.kind, accountId: input.accountId,
+        assetId: input.kind === "investment" ? input.assetId ?? null : null,
+        date: history?.occurred_on ?? input.date, amount: history?.amount_idr ?? input.amount, note,
+      });
+      if (await enqueueSheetTransaction(client, user.id, id, !input.id)) queued.push(id);
     }
-    const history = saved?.kind === "investment_pending" ? saved : null;
-    const id = await saveFinanceTransaction(client, user.id, {
-      id: input.id, kind: input.kind, accountId: input.accountId,
-      assetId: input.kind === "investment" ? input.assetId ?? null : null,
-      date: history?.occurred_on ?? input.date, amount: history?.amount_idr ?? input.amount, note,
-    });
-    return await enqueueSheetTransaction(client, user.id, id, !input.id) ? id : undefined;
+    return queued;
   });
-  if (syncId) scheduleSheetSync(user.id, syncId);
-  return ok({ saved: true }, input.id ? 200 : 201);
+  if (syncIds.length === 1) scheduleSheetSync(user.id, syncIds[0]);
+  if (syncIds.length > 1) scheduleSheetSync(user.id, undefined, syncIds.length);
+  return ok({ saved: true, count: inputs.length }, inputs[0].id ? 200 : 201);
 });
 
 export const DELETE = authenticatedApi(async (request, { user }) => {

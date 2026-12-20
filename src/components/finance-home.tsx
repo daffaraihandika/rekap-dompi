@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "react-toastify";
-import { Archive, ArchiveRestore, ArrowLeft, FileSpreadsheet, Pencil, Plus, Trash2, UserRound, Wallet } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowLeft, FileSpreadsheet, Pencil, Plus, Trash2 } from "lucide-react";
+import { AmountInput } from "@/components/amount-input";
+import { AppTopbar } from "@/components/app-topbar";
 
 import { AssetImport } from "@/components/asset-import";
 import { FinanceDeleteDialog, FinanceRowActions, FinanceToasts } from "@/components/finance-actions";
@@ -32,8 +34,6 @@ const kinds = { cash: "Tunai", bank: "Rekening bank", ewallet: "Dompet digital",
 const rupiah = new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 });
 const signedRupiah = new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0, signDisplay: "exceptZero" });
 const periodDate = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-const financeResetPath = "/api/v1/beranda/reset";
-const financeResetConfirmation = "HAPUS";
 
 function AccountActions({ account, busy, edit, archive, remove }: {
   account: Account;
@@ -54,7 +54,6 @@ export function FinanceHome() {
   const [home, setHome] = useState<Home>();
   const [mode, setMode] = useState<"home" | "account" | "import">("home");
   const [accountToDelete, setAccountToDelete] = useState<Account>();
-  const [confirmReset, setConfirmReset] = useState(false);
   const [selectedAccount, setSelectedAccount] = useState<Account>();
   const [accountKind, setAccountKind] = useState<keyof typeof kinds>("cash");
   const [balanceDigits, setBalanceDigits] = useState("0");
@@ -121,15 +120,7 @@ export function FinanceHome() {
         return;
       }
       if (!response.ok) throw new Error(result.error?.message ?? "Permintaan gagal.");
-      if (path === financeResetPath) {
-        setConfirmReset(false);
-        setDates(undefined);
-        setPeriodQuery("");
-        toast.success("Data keuangan sudah dihapus. Kamu bisa impor ulang.");
-        navigate("home");
-        setHome(undefined);
-        setAttempt((value) => value + 1);
-      } else if (options.method === "DELETE" && accountToDelete) {
+      if (options.method === "DELETE" && accountToDelete) {
         setHome((current) => current && ({
           ...current,
           accounts: current.accounts.filter((account) => account.id !== accountToDelete.id),
@@ -207,18 +198,13 @@ export function FinanceHome() {
 
   return (
     <div className="finance-shell">
-      <header className="finance-header">
-        <Link className="wordmark" href="/beranda"><span className="brand-icon"><Wallet size={20} aria-hidden="true" /></span>Rekap Dompi</Link>
-        <Link className="finance-profile" href="/akun"><UserRound size={18} aria-hidden="true" /> Akun saya</Link>
-      </header>
+      <AppTopbar />
       <main className="finance-main" aria-busy={busy}>
         {!panelOpen && <h1 tabIndex={-1} ref={heading}>{title}</h1>}
         {home && !onboarding && mode === "home" && (
           <>
             <nav className="finance-feature-toolbar" aria-label="Navigasi keuangan">
               <Link className="primary-button" href="/riwayat?catat=1">Catat transaksi</Link>
-              <Link className="finance-outline" href="/riwayat">Riwayat</Link>
-              <Link className="finance-outline" href="/portofolio">Portofolio</Link>
             </nav>
             <section className="finance-period" aria-labelledby="finance-period-heading" aria-busy={loadingPeriod}>
               <div className="finance-section-header">
@@ -260,7 +246,7 @@ export function FinanceHome() {
             </section>
           </>
         )}
-        {!panelOpen && !accountToDelete && !confirmReset && error && <p className="notice-error finance-error" role="alert">{error}</p>}
+        {!panelOpen && !accountToDelete && error && <p className="notice-error finance-error" role="alert">{error}</p>}
         {!home && (error || periodError
           ? <>{periodError && <p role="alert" className="notice-error">{periodError}</p>}
             <button className="finance-secondary" onClick={() => { setError(""); setPeriodError(""); setAttempt((value) => value + 1); }}>Coba lagi</button></>
@@ -331,12 +317,10 @@ export function FinanceHome() {
                 setError("");
               }}>{Object.entries(kinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
                   {accountKind !== "cash" && <label>Nama akun<input id="finance-account-name" name="name" aria-invalid={Boolean(nameError)} aria-describedby={nameError ? "finance-account-name-error" : undefined} onChange={() => setNameError("")} defaultValue={selectedAccount?.kind === "cash" ? undefined : selectedAccount?.name} required maxLength={80} placeholder="Contoh: BCA" />{nameError && <span className="field-error" id="finance-account-name-error" role="alert">{nameError}</span>}</label>}
-                  <label>Saldo awal (Rp)<input
+                  <label>Saldo awal (Rp)<AmountInput
                     name="balance"
-                    type="text"
-                    inputMode="numeric"
-                    value={balanceDigits.replace(/\B(?=(\d{3})+(?!\d))/g, ".")}
-                    onChange={(event) => setBalanceDigits(event.target.value.replace(/\D/g, "").replace(/^0+(?=\d)/, "").slice(0, 13))}
+                    value={balanceDigits}
+                    onValueChange={setBalanceDigits}
                     required
                   /></label>
                   <button className="primary-button" disabled={busy}>{busy ? "Menyimpan…" : selectedAccount ? "Simpan perubahan" : "Simpan akun"}</button>
@@ -402,21 +386,6 @@ export function FinanceHome() {
             ) : <p className="finance-empty">Belum ada alokasi investasi</p>}
           </section>
         )}
-        {home && mode === "home" && <div className="finance-reset">
-          <button className="finance-outline" type="button" disabled={busy}
-            onClick={() => { setError(""); setConfirmReset(true); }}>
-            <Trash2 size={18} strokeWidth={1.5} aria-hidden="true" /> Hapus semua data keuangan
-          </button>
-        </div>}
-        {confirmReset && <FinanceDeleteDialog title="Hapus semua data keuangan?"
-          description="Semua transaksi, akun keuangan, aset, penilaian, dan riwayat impor di Rekap Dompi akan dihapus permanen. Sinkronisasi Google Sheets dijeda agar kamu bisa menautkan ulang data setelah impor."
-          busy={busy} error={error} confirmationText={financeResetConfirmation}
-          cancel={() => { setError(""); setConfirmReset(false); }}
-          confirm={() => send(financeResetPath, {
-            method: "DELETE",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ confirmation: financeResetConfirmation }),
-          })} />}
         {accountToDelete && <FinanceDeleteDialog title="Hapus akun keuangan?"
           description={<>Akun <strong>{accountToDelete.name}</strong> akan dihapus permanen.</>} busy={busy} error={error}
           cancel={() => { setError(""); setAccountToDelete(undefined); }}

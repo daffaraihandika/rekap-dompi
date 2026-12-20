@@ -40,7 +40,7 @@ export function requireSameOrigin(request: Request, origin: string) {
   }
 }
 
-export async function readJson<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
+export async function readJson<T>(request: Request, schema: z.ZodType<T>, maxBytes = 8192): Promise<T> {
   if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
     throw new ApiError(415, "INVALID_CONTENT_TYPE", "Gunakan application/json.");
   }
@@ -55,7 +55,7 @@ export async function readJson<T>(request: Request, schema: z.ZodType<T>): Promi
       const { done, value } = await reader.read();
       if (done) break;
       bytes += value.byteLength;
-      if (bytes > 8192) {
+      if (bytes > maxBytes) {
         await reader.cancel();
         throw new ApiError(413, "PAYLOAD_TOO_LARGE", "Data yang dikirim terlalu besar.");
       }

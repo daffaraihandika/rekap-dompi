@@ -1,0 +1,45 @@
+/* Navigation craft informed by unslop, Damir Sokolovsky (@heydamir), CC BY 4.0. */
+.app-topbar {
+  position: relative;
+  z-index: 10;
+  background: var(--input);
+  border-bottom: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+}
+.app-topbar-inner {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 32px;
+  min-height: 64px;
+  width: min(100% - 48px, 1120px);
+  margin-inline: auto;
+}
+.app-topbar a { text-decoration: none; font-weight: 500; color: var(--muted); }
+.app-topbar .app-brand { display: inline-flex; align-items: center; justify-self: start; gap: 12px; color: var(--ink); font-weight: 600; white-space: nowrap; }
+.app-brand svg { color: var(--accent); }
+.app-navigation { display: flex; align-self: stretch; gap: 24px; }
+.app-navigation a { display: flex; align-items: center; border-bottom: 2px solid transparent; padding-inline: 4px; }
+.app-navigation a[aria-current="page"] { color: var(--accent); border-bottom-color: var(--accent); }
+.app-navigation a:hover { color: var(--ink); }
+.app-topbar-actions { display: flex; align-items: center; justify-self: end; gap: 8px; }
+.app-topbar details { position: relative; }
+.app-topbar summary { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px; border-radius: 8px; list-style: none; cursor: pointer; font-size: .875rem; color: var(--muted); }
+.app-topbar summary::-webkit-details-marker { display: none; }
+.app-topbar summary:is(:hover, :focus-visible), .app-topbar details[open] > summary { background: var(--surface); color: var(--ink); }
+.app-dropdown { position: absolute; inset-inline-end: 0; top: calc(100% + 8px); min-width: 192px; padding: 4px; border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); border-radius: 12px; background: var(--input); box-shadow: 0 8px 24px rgb(0 0 0 / .06); }
+.app-dropdown a, .app-dropdown button { display: flex; align-items: center; gap: 8px; min-height: 44px; width: 100%; padding: 8px 12px; border-radius: 8px; text-align: start; font-size: .875rem; color: var(--ink); }
+.app-dropdown :is(a, button):hover { background: var(--surface); }
+.app-dropdown button { border-top: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); }
+.app-dropdown button:disabled { opacity: .6; }
+.app-dropdown [aria-current="page"] { background: var(--surface); color: var(--accent); }
+.app-topbar .app-mobile-menu { display: none; }
+.app-topbar-error { width: min(100% - 48px, 1120px); margin: 12px auto; color: var(--error); }
+@media (max-width: 767px) {
+  .app-topbar-inner { grid-template-columns: 1fr auto; width: calc(100% - 32px); gap: 12px; }
+  .app-brand { font-size: .875rem; }
+  .app-brand span { white-space: normal; }
+  .app-navigation { display: none; }
+  .app-topbar .app-mobile-menu { display: block; }
+  .app-topbar summary { min-height: 44px; padding: 8px 4px; }
+  .app-dropdown { max-width: calc(100vw - 32px); }
+}

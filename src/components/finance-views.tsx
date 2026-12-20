@@ -2,12 +2,14 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 import { Archive, ArchiveRestore, Pencil, Trash2 } from "lucide-react";
 import { toast } from "react-toastify";
+import { AmountInput } from "@/components/amount-input";
 import { AssetImport } from "@/components/asset-import";
 import { FinanceDeleteDialog, FinanceRowActions, FinanceToasts } from "@/components/finance-actions";
+import { AppTopbar } from "@/components/app-topbar";
 
 const money = new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 });
 const percent = new Intl.NumberFormat("id-ID", { style: "percent", maximumFractionDigits: 2 });
@@ -26,14 +28,11 @@ type History = {
 };
 
 function FinancePage({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
-  return <main className="finance-main finance-feature">
-    <nav className="finance-feature-nav" aria-label="Navigasi keuangan">
-      <Link href="/beranda">Beranda</Link><Link href="/riwayat">Riwayat</Link><Link href="/portofolio">Portofolio</Link>
-    </nav>
+  return <><AppTopbar /><main className="finance-main finance-feature">
     <div className="finance-feature-heading"><h1>{title}</h1>{action}</div>
     {children}
     <FinanceToasts />
-  </main>;
+  </main></>;
 }
 
 function useFinanceData<T>(url: string, refreshKey = 0) {
@@ -88,20 +87,6 @@ function formData(event: FormEvent<HTMLFormElement>) {
   return new FormData(event.currentTarget);
 }
 
-function formatAmountInput(event: ChangeEvent<HTMLInputElement>) {
-  const input = event.currentTarget;
-  const raw = input.value.replaceAll(".", "");
-  if (!/^\d*$/.test(raw)) return;
-
-  const digitsBeforeCaret = input.value.slice(0, input.selectionStart ?? input.value.length).replaceAll(".", "").length;
-  input.value = raw.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-  let caret = 0;
-  for (let digits = 0; caret < input.value.length && digits < digitsBeforeCaret; caret++) {
-    if (input.value[caret] !== ".") digits++;
-  }
-  input.setSelectionRange(caret, caret);
-}
-
 export function HistoryView({ startRecording }: { startRecording: boolean }) {
   return <FinancePage title="Riwayat transaksi"><TransactionWorkspace startRecording={startRecording} /></FinancePage>;
 }
@@ -115,6 +100,7 @@ function TransactionWorkspace({ startRecording = false, reviewOnly = false, refr
   const [editing, setEditing] = useState<Transaction | null>(null);
   const [formOpen, setFormOpen] = useState(startRecording);
   const [kind, setKind] = useState<Exclude<TransactionKind, "investment_pending">>("expense");
+  const [extraRows, setExtraRows] = useState<{ key: string; kind: Exclude<TransactionKind, "investment_pending"> }[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<Transaction | null>(null);
   const url = `/api/v1/transactions?page=${page}&${query}`;
   const { data, busy, error, setError, save, reload } = useFinanceData<History>(url, refreshKey);
@@ -126,6 +112,7 @@ function TransactionWorkspace({ startRecording = false, reviewOnly = false, refr
   function openForm(row: Transaction | null) {
     setError("");
     setEditing(row);
+    setExtraRows([]);
     setKind(row?.kind === "investment_pending" ? "investment" : row?.kind ?? "expense");
     setFormOpen(true);
     setDeleteTarget(null);
@@ -192,46 +179,62 @@ function TransactionWorkspace({ startRecording = false, reviewOnly = false, refr
         </section>
       {formOpen && <form className="finance-feature-panel finance-form finance-workspace-panel" key={editing?.id ?? "new"} onSubmit={async (event) => {
         const fields = formData(event);
-        const digits = String(fields.get("amount") ?? "").replaceAll(".", "");
-        const amount = reviewing ? editing.amount_idr : Number(digits);
-        if (!reviewing && (!/^\d+$/.test(digits) || !Number.isSafeInteger(amount) || amount < 1 || amount > 1e12)) {
-          setError("Masukkan nominal antara Rp1 dan Rp1.000.000.000.000.");
+        const entries = [{ kind }, ...extraRows].map((row, index) => {
+          const field = (name: string) => fields.get(index + "." + name);
+          const digits = String(field("amount") ?? "").replaceAll(".", "");
+          return { kind: row.kind, accountId: field("account"), assetId: field("asset") || undefined,
+            date: field("date"), amount: reviewing ? editing.amount_idr : Number(digits), note: field("note") ?? "" };
+        });
+        const invalid = entries.findIndex((entry) => !Number.isSafeInteger(entry.amount) || entry.amount < 1 || entry.amount > 1e12);
+        if (invalid >= 0) {
+          setError("Transaksi " + (invalid + 1) + " · Masukkan nominal antara Rp1 dan Rp1.000.000.000.000.");
           return;
         }
-        if (await save("/api/v1/transactions", "POST", {
-          id: editing?.id, kind, accountId: fields.get("account"), assetId: fields.get("asset") || undefined,
-          date: fields.get("date"), amount, note: fields.get("note") ?? "",
-        })) {
+        const payload = editing ? { ...entries[0], id: editing.id } : { transactions: entries };
+        if (await save("/api/v1/transactions", "POST", payload)) {
           if (reviewOnly && data.rows.length === 1 && page > 1) setPage(page - 1);
           setFormOpen(false);
+          setExtraRows([]);
           onChanged?.();
+          toast.success(entries.length > 1 ? entries.length + " transaksi sudah disimpan." : "Transaksi sudah disimpan.");
         }
       }}>
         <h2>{reviewing ? "Tinjau alokasi impor" : editing ? "Edit transaksi" : "Catat transaksi"}</h2>
-        <label>Jenis<select id="transaction-kind" value={kind} disabled={reviewing} onChange={(event) => setKind(event.target.value as typeof kind)}>
-          {(["income", "expense", "investment"] as const).map((value) => <option key={value} value={value}>{labels[value]}</option>)}
-        </select></label>
-        <label>{kind === "investment" ? "Akun sumber" : "Akun"}<select id="transaction-account" name="account" defaultValue={reviewing ? "" : editing?.account_id ?? ""} required>
-          <option value="">Pilih akun</option>
-          {activeAccounts?.map((account) => <option key={account.id} value={account.id}>{account.name}{account.archived_at ? " (arsip)" : ""}</option>)}
-        </select></label>
-        {!activeAccounts?.length && <Link href="/beranda">Tambahkan akun di Beranda</Link>}
-        {kind === "investment" && <label>Aset tujuan<select name="asset" defaultValue={editing?.asset_id ?? ""} required>
-          <option value="">Pilih aset</option>{availableAssets.map((asset) => <option key={asset.id} value={asset.id}>{asset.name}{asset.archived_at ? " (arsip)" : ""}</option>)}
-        </select></label>}
-        {kind === "investment" && !availableAssets.length && <p className="hint">Tambahkan aset di Portofolio sebelum mengonfirmasi alokasi.</p>}
-        <label>Tanggal<input type="date" name="date" defaultValue={editing?.occurred_on ?? data.today} readOnly={reviewing} required /></label>
-        <label>Nominal (Rp){reviewing
-          ? <input type="text" value={editing.amount_idr.toLocaleString("id-ID")} readOnly />
-          : <input type="text" inputMode="numeric" name="amount" defaultValue={editing?.amount_idr.toLocaleString("id-ID")}
-            onChange={formatAmountInput} required />}
-        </label>
-        {kind !== "investment" && <label>
-          Keterangan<input name="note" maxLength={255} defaultValue={editing?.note} />
-        </label>}
+        {[{ key: "first", kind }, ...extraRows].map((row, index) => <fieldset className="transaction-entry" key={row.key} disabled={busy}>
+          {extraRows.length > 0 && <legend>Transaksi {index + 1}</legend>}
+          <label>Jenis<select id={index === 0 ? "transaction-kind" : undefined} value={row.kind} disabled={reviewing} onChange={(event) => {
+              const next = event.target.value as typeof kind;
+              if (index === 0) setKind(next);
+              else setExtraRows((current) => current.map((item) => item.key === row.key ? { ...item, kind: next } : item));
+            }}>
+            {(["income", "expense", "investment"] as const).map((value) => <option key={value} value={value}>{labels[value]}</option>)}
+          </select></label>
+          <label>{row.kind === "investment" ? "Akun sumber" : "Akun"}<select id={index === 0 ? "transaction-account" : undefined} name={index + ".account"} defaultValue={reviewing ? "" : editing?.account_id ?? ""} required>
+            <option value="">Pilih akun</option>
+            {activeAccounts?.map((account) => <option key={account.id} value={account.id}>{account.name}{account.archived_at ? " (arsip)" : ""}</option>)}
+          </select></label>
+          {!activeAccounts?.length && <Link href="/beranda">Tambahkan akun di Beranda</Link>}
+          {row.kind === "investment" && <label>Aset tujuan<select name={index + ".asset"} defaultValue={editing?.asset_id ?? ""} required>
+            <option value="">Pilih aset</option>{availableAssets.map((asset) => <option key={asset.id} value={asset.id}>{asset.name}{asset.archived_at ? " (arsip)" : ""}</option>)}
+          </select></label>}
+          {row.kind === "investment" && !availableAssets.length && <p className="hint">Tambahkan aset di Portofolio sebelum mengonfirmasi alokasi.</p>}
+          <label>Tanggal<input type="date" name={index + ".date"} defaultValue={editing?.occurred_on ?? data.today} readOnly={reviewing} required /></label>
+          <label>Nominal (Rp){reviewing
+            ? <AmountInput value={editing.amount_idr} readOnly />
+            : <AmountInput name={index + ".amount"} defaultValue={editing?.amount_idr.toLocaleString("id-ID")}
+              required />}
+          </label>
+          {row.kind !== "investment" && <label>
+            Keterangan<input name={index + ".note"} maxLength={255} defaultValue={editing?.note} />
+          </label>}
+          {index > 0 && <button type="button" className="finance-outline" onClick={() =>
+            setExtraRows((current) => current.filter((item) => item.key !== row.key))}>Hapus dari formulir</button>}
+        </fieldset>)}
+        {!editing && <button type="button" className="finance-outline" disabled={busy || extraRows.length >= 49}
+          onClick={() => setExtraRows((current) => [...current, { key: crypto.randomUUID(), kind: "expense" }])}>Tambah transaksi</button>}
         <div className="finance-feature-toolbar">
           <button type="button" className="finance-outline" disabled={busy} onClick={() => { setFormOpen(false); setError(""); }}>Batal</button>
-          <button className="primary-button" disabled={busy}>{busy ? "Menyimpan…" : reviewing ? "Konfirmasi alokasi" : "Simpan transaksi"}</button>
+          <button className="primary-button" disabled={busy}>{busy ? "Menyimpan…" : reviewing ? "Konfirmasi alokasi" : extraRows.length ? "Simpan " + (extraRows.length + 1) + " transaksi" : "Simpan transaksi"}</button>
         </div>
       </form>}
       </div>
@@ -332,12 +335,8 @@ export function PortfolioView() {
         }}>
           <h2>{asset ? `Nilai aset ${asset.name}` : "Tambah aset"}</h2>
           {!asset && <label>Nama aset<input id="asset-name" name="name" required maxLength={80} placeholder="Contoh: Deposito" /></label>}
-          <label>Nilai total aset (Rp)<input id="asset-value" inputMode="numeric" name="value"
-            defaultValue={asset?.value_idr?.toLocaleString("id-ID")}
-            onChange={(event) => {
-              event.currentTarget.value = event.currentTarget.value.replace(/\D/g, "").replace(/^0+(?=\d)/, "")
-                .slice(0, 13).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-            }} required /></label>
+          <label>Nilai total aset (Rp)<AmountInput id="asset-value" name="value"
+            defaultValue={asset?.value_idr ?? undefined} required /></label>
           <label>Tanggal penilaian<input type="date" name="date" defaultValue={data.today} max={data.today} required /></label>
           <p className="hint">Masukkan nilai seluruh aset pada tanggal penilaian, termasuk alokasi yang sudah tercakup. Alokasi setelah penilaian akan ditambahkan otomatis.</p>
           <div className="finance-feature-toolbar">

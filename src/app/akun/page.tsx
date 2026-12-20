@@ -1,8 +1,9 @@
-import { AuthLayout } from "@/components/auth-layout";
+import { AppTopbar } from "@/components/app-topbar";
 import { AccountView } from "@/components/account-view";
+import "../beranda/finance.css";
 
-export const metadata = { title: "Akun saya" };
+export const metadata = { title: "Setting" };
 
 export default function AccountPage() {
-  return <AuthLayout><AccountView /></AuthLayout>;
+  return <><AppTopbar /><main className="finance-main finance-feature"><AccountView /></main></>;
 }
