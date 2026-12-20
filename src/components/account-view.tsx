@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "react-toastify";
 import { FinanceDeleteDialog, FinanceToasts } from "@/components/finance-actions";
+import { InstallApp } from "@/components/pwa-provider";
 
 type Account = { email: string; profile: { display_name: string; period_start_day: number } };
 
@@ -101,6 +102,7 @@ export function AccountView() {
           {/* Load the Google Picker page with its own document referrer policy. */}
           {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
           <a className="finance-outline account-sheets-link" href="/akun/google-sheets">Pengaturan Google Sheets</a>
+          <InstallApp />
           <section className="finance-reset" aria-labelledby="finance-reset-title">
             <h2 id="finance-reset-title">Data keuangan</h2>
             <p className="hint">Mulai ulang pencatatan dengan menghapus seluruh data keuangan di Rekap Dompi</p>
