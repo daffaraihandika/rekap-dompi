@@ -95,11 +95,36 @@ Buka **Riwayat** untuk mencatat atau memetakan rekening sumber dan aset tujuan d
 
 4. Aplikasi mencoba sinkronisasi segera setelah transaksi tersimpan atau saat kamu memilih **Coba lagi**. Untuk memproses antrean yang tersisa dan percobaan ulang otomatis di produksi, jadwalkan HTTP **POST** setiap menit ke `/api/internal/sheets` dengan header `Authorization: Bearer <GOOGLE_SHEETS_WORKER_SECRET>`. Pantau status di **Akun saya → Google Sheets**.
 5. Gunakan tab transaksi yang mempunyai header `Item | Outflow | Via | Inflow | Via` di A1:E1. Rekap Dompi membaca area ini langsung.
-6. Impor XLSX di Beranda, lalu buka **Hubungkan Google Sheets**, beri izin edit pada file asal lewat Picker, dan pasangkan tab yang sudah ada ke tanggal awal masing-masing periode. Hari awal periode juga menjadi pengaturan rekap pada profil. Periksa pratinjau, tautkan kecocokan otomatis, pasangkan baris yang ambigu secara manual, lalu aktifkan koneksi. Baris sumber berformula dilewati saat penautan.
+6. Impor XLSX di Beranda, lalu buka **Hubungkan Google Sheets**, beri izin Google, dan pilih spreadsheet asal. Aplikasi mendeteksi tab serta hari awal periode, memasangkan transaksi, dan mengaktifkan sinkronisasi. Transaksi identik dengan jumlah yang sama di kedua tempat dipasangkan satu per satu. Pengaturan manual tersedia di **Pengaturan lanjutan**. Perbedaan data dapat diperiksa lewat **Cek perubahan dari Google Sheets**.
 7. Uji catat, edit tanggal ke periode lain, dan hapus di salinan file. Transaksi baru mengisi ruang kosong pada blok tanggal yang sama atau menambah baris di kolom A–E. Untuk periode baru, Dompi meletakkan tab di paling kiri dan memakai format serta dropdown dari tab contoh hingga baris terakhir. Jika format ringkasan G–H dan tabel rekap Dashboard dikenali, Dompi mengisi rumus ringkasan, menambahkan periode ke tabel, dan menyesuaikan rentang grafik arus kas. Saat periode buatan Dompi kosong, Dompi menghapus tab dan entri Dashboard yang dibuatnya jika tab serta entri tersebut bebas dari perubahan manual.
 
 Jika sel transaksi di Google Sheets telah diubah manual, buka pratinjau dan konfirmasikan kembali pasangan sebelum meneruskan perubahan dari Dompi. Jika Google mencabut akses, lakukan **Otorisasi ulang Google** lalu **Coba lagi**. Memutus koneksi menghapus kredensial lokal dan antrean Dompi. Untuk mencabut persetujuan di Google juga, gunakan pengaturan akses pihak ketiga akun Google.
 
 Untuk mengambil perubahan dari tab yang terhubung, buka **Akun saya → Google Sheets → Cek perubahan dari Google Sheets**. Tinjau baris baru, perubahan transaksi tertaut, dan baris yang hilang. Pilih perubahan yang ingin disimpan, lalu tekan **Terapkan pilihan**. Baris yang cocok dengan transaksi Dompi yang belum tertaut perlu dipasangkan lebih dulu. Alokasi investasi baru muncul di antrean tinjauan Portofolio. Penghapusan transaksi dari Dompi memerlukan konfirmasi.
 
-Untuk mulai ulang setelah impor yang keliru, izin reset sudah disiapkan otomatis. Di bagian bawah Beranda, pilih **Hapus semua data keuangan**. Reset menghapus transaksi, akun keuangan, aset dan penilaian, serta riwayat impor milik pengguna yang sedang masuk. Setelah impor ulang, periksa kembali pasangan baris sebelum mengaktifkan sinkronisasi Google Sheets.
+Untuk mulai ulang setelah impor yang keliru, izin reset sudah disiapkan otomatis. Buka **Setting → Data keuangan → Hapus semua data keuangan**, lalu ketik **HAPUS** pada konfirmasi. Reset menghapus transaksi, akun keuangan, aset dan penilaian, serta riwayat impor milik pengguna yang sedang masuk. Setelah impor ulang, hubungkan kembali spreadsheet melalui Google Sheets.
+
+## Pemasangan aplikasi
+
+Rekap Dompi menyediakan manifest dan service worker untuk pemasangan PWA. Buka aplikasi melalui HTTPS atau localhost, lalu pilih **Setting → Aplikasi Rekap Dompi → Pasang aplikasi** ketika browser menawarkan pemasangan. Di Safari iPhone atau iPad, gunakan **Bagikan → Tambahkan ke Layar Utama**.
+
+Saat jaringan terputus, navigasi menampilkan halaman offline dengan tombol **Coba lagi**. Transaksi, autentikasi, dan sinkronisasi membutuhkan internet. Cache service worker hanya berisi halaman offline serta ikon aplikasi.
+
+## Deploy ke Vercel dan CI/CD
+
+1. Login ke Vercel melalui GitHub, pilih paket Hobby, lalu **Add New → Project** dan impor repository `daffaraihandika/rekap-dompi`.
+2. Gunakan preset **Next.js**, Root Directory `./`, Node.js **22.x**, Install Command `npm ci`, dan Build Command `npm run lint && npm run build`. Biarkan Output Directory mengikuti preset.
+3. Tentukan nama proyek dan alamat produksi, misalnya `https://rekap-dompi.vercel.app`. Jika nama itu sudah digunakan, sesuaikan alamat pada seluruh konfigurasi berikut.
+4. Tambahkan environment variables pada lingkungan **Production**. Salin nilai dari `.env.local`, lalu ubah `APP_URL` menjadi origin HTTPS produksi tanpa garis miring terakhir. Variabel yang digunakan adalah `APP_URL`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `DATABASE_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_PICKER_API_KEY`, `GOOGLE_CLOUD_PROJECT_NUMBER`, `GOOGLE_TOKEN_ENCRYPTION_KEY`, dan `GOOGLE_SHEETS_WORKER_SECRET`. Pertahankan kunci enkripsi Google yang sudah digunakan agar kredensial tersimpan tetap dapat dibaca.
+5. Klik **Deploy**. Perintah build menjalankan sinkronisasi skema database yang sudah digunakan proyek. Pastikan `DATABASE_URL` berisi URI pooler Supabase yang dapat diakses dari Vercel.
+6. Di Supabase **Authentication → URL Configuration**, ubah **Site URL** ke alamat produksi. Daftarkan alamat redirect produksi yang digunakan aplikasi. Template email yang memakai `{{ .SiteURL }}` akan mengikuti alamat tersebut.
+7. Di klien OAuth Google, tambahkan origin produksi pada **Authorized JavaScript origins**, lalu `https://ALAMAT-PRODUKSI/api/v1/sheets/oauth` pada **Authorized redirect URIs**. Pada pembatasan website API key Picker, tambahkan `https://ALAMAT-PRODUKSI/*`. Pertahankan localhost untuk pengembangan lokal.
+8. Jika environment variables berubah sesudah deployment, lakukan **Redeploy**. Uji login, simpan transaksi, sinkronisasi Sheets, dan pemasangan PWA.
+
+Workflow `.github/workflows/ci.yml` menjalankan `npm ci`, lint, dan production build pada pull request ke `main` serta push ke `main`. Build CI memakai `next build` langsung sehingga tidak menjalankan hook sinkronisasi database dan tidak memerlukan secret produksi.
+
+Integrasi Git Vercel melakukan deployment produksi otomatis setiap push ke `main`. CI GitHub dan build Vercel berjalan secara terpisah. Gunakan pull request dan wajibkan pemeriksaan **Lint and production build** lewat aturan branch GitHub yang tersedia untuk repository kamu agar perubahan diperiksa sebelum digabungkan.
+
+Untuk menggunakan Preview Deployments, siapkan konfigurasi lingkungan Preview dengan proyek Supabase pengujian. Hook build juga menyinkronkan skema database pada deployment preview.
+
+Sinkronisasi Sheets dicoba sesudah transaksi tersimpan. Pemrosesan ulang berkala memerlukan pemanggil terjadwal untuk HTTP POST `/api/internal/sheets` dengan header `Authorization: Bearer <GOOGLE_SHEETS_WORKER_SECRET>`. Pemanggil terjadwal tersebut belum dibuat oleh workflow CI.
