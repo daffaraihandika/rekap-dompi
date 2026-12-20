@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
-import { Archive, ArchiveRestore, Pencil, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "react-toastify";
 import { AmountInput } from "@/components/amount-input";
 import { AssetImport } from "@/components/asset-import";
@@ -201,7 +201,15 @@ function TransactionWorkspace({ startRecording = false, reviewOnly = false, refr
       }}>
         <h2>{reviewing ? "Tinjau alokasi impor" : editing ? "Edit transaksi" : "Catat transaksi"}</h2>
         {[{ key: "first", kind }, ...extraRows].map((row, index) => <fieldset className="transaction-entry" key={row.key} disabled={busy}>
-          {extraRows.length > 0 && <legend>Transaksi {index + 1}</legend>}
+          {extraRows.length > 0 && <legend className="sr-only">Transaksi {index + 1}</legend>}
+          {extraRows.length > 0 && <div className="transaction-entry-heading">
+            <span aria-hidden="true">Transaksi {index + 1}</span>
+            {index > 0 && <button type="button" className="transaction-remove"
+              aria-label={"Hapus transaksi " + (index + 1) + " dari formulir"} title="Hapus dari formulir"
+              onClick={() => setExtraRows((current) => current.filter((item) => item.key !== row.key))}>
+              <Trash2 size={18} strokeWidth={1.5} aria-hidden="true" />
+            </button>}
+          </div>}
           <label>Jenis<select id={index === 0 ? "transaction-kind" : undefined} value={row.kind} disabled={reviewing} onChange={(event) => {
               const next = event.target.value as typeof kind;
               if (index === 0) setKind(next);
@@ -227,11 +235,11 @@ function TransactionWorkspace({ startRecording = false, reviewOnly = false, refr
           {row.kind !== "investment" && <label>
             Keterangan<input name={index + ".note"} maxLength={255} defaultValue={editing?.note} />
           </label>}
-          {index > 0 && <button type="button" className="finance-outline" onClick={() =>
-            setExtraRows((current) => current.filter((item) => item.key !== row.key))}>Hapus dari formulir</button>}
         </fieldset>)}
-        {!editing && <button type="button" className="finance-outline" disabled={busy || extraRows.length >= 49}
-          onClick={() => setExtraRows((current) => [...current, { key: crypto.randomUUID(), kind: "expense" }])}>Tambah transaksi</button>}
+        {!editing && <button type="button" className="finance-outline transaction-add" disabled={busy || extraRows.length >= 49}
+          onClick={() => setExtraRows((current) => [...current, { key: crypto.randomUUID(), kind: "expense" }])}>
+          <Plus size={18} strokeWidth={1.5} aria-hidden="true" />Tambah transaksi
+        </button>}
         <div className="finance-feature-toolbar">
           <button type="button" className="finance-outline" disabled={busy} onClick={() => { setFormOpen(false); setError(""); }}>Batal</button>
           <button className="primary-button" disabled={busy}>{busy ? "Menyimpan…" : reviewing ? "Konfirmasi alokasi" : extraRows.length ? "Simpan " + (extraRows.length + 1) + " transaksi" : "Simpan transaksi"}</button>
