@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { loadEnvConfig } from "@next/env";
 import pg from "pg";
 import { applyAccess, prepareRole } from "../src/db/access";
+import { databaseConnection } from "../src/db/connection";
 
 export async function syncDatabase(client: pg.Client) {
   // Initialize the role in a committed transaction so the CLI can see it.
@@ -47,7 +48,7 @@ export async function syncDatabase(client: pg.Client) {
 async function main() {
   loadEnvConfig(resolve(__dirname, ".."), process.env.npm_lifecycle_event === "predev");
   if (!process.env.DATABASE_URL) throw new Error("Isi DATABASE_URL pada .env.local atau environment server.");
-  const client = new pg.Client({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 10000 });
+  const client = new pg.Client({ ...databaseConnection(), connectionTimeoutMillis: 10000 });
   try {
     await client.connect();
     await syncDatabase(client);

@@ -1,6 +1,7 @@
 import "server-only";
 import { Pool, type PoolClient } from "pg";
 import { ApiError } from "@/lib/api";
+import { databaseConnection } from "@/db/connection";
 
 type Identity = { id: string; user_metadata: Record<string, unknown> };
 let pool: Pool | undefined;
@@ -9,7 +10,7 @@ function databasePool() {
   if (!process.env.DATABASE_URL) {
     throw new ApiError(503, "DATABASE_UNAVAILABLE", "Isi DATABASE_URL pada konfigurasi server.");
   }
-  pool ??= new Pool({ connectionString: process.env.DATABASE_URL, max: 5, connectionTimeoutMillis: 5000 });
+  pool ??= new Pool({ ...databaseConnection(), max: 5, connectionTimeoutMillis: 5000 });
   return pool;
 }
 

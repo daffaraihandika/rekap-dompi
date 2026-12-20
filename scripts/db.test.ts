@@ -3,10 +3,11 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import pg from "pg";
 import { tableNames } from "../src/db/access";
+import { databaseConnection } from "../src/db/connection";
 
 async function transaction(run: (client: pg.Client) => Promise<void>) {
   assert.ok(process.env.DATABASE_URL, "Set DATABASE_URL before running integration tests.");
-  const client = new pg.Client({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 10000 });
+  const client = new pg.Client({ ...databaseConnection(), connectionTimeoutMillis: 10000 });
   try {
     await client.connect();
     await client.query("BEGIN");
