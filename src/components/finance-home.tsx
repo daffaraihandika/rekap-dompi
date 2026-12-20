@@ -12,7 +12,7 @@ import { AssetImport } from "@/components/asset-import";
 import { FinanceDeleteDialog, FinanceRowActions, FinanceToasts } from "@/components/finance-actions";
 
 type Home = {
-  summary: { income: number; expense: number; allocation: number; remaining: number; pendingAllocation: number; start: string; until: string; through: string; today: string };
+  summary: { income: number; expense: number; allocation: number; surplus: number; remaining: number; pendingAllocation: number; start: string; until: string; through: string; today: string };
   profile: { display_name: string; onboarding_completed_at: string | null };
   accounts: Account[];
   allocations: { asset_id: string; name: string; amount_idr: number }[];
@@ -236,9 +236,10 @@ export function FinanceHome() {
               {home.summary.through < home.summary.until && <p className="hint">Data sampai {periodDate.format(new Date(home.summary.through))}</p>}
               <dl className="finance-period-summary">
                 <div className="finance-period-remaining">
-                  <dt>Sisa kas</dt><dd>{rupiah.format(home.summary.remaining)}</dd>
-                  <dd className="finance-period-explanation">Pemasukan setelah dikurangi pengeluaran dan alokasi investasi</dd>
+                  <dt>{home.summary.surplus < 0 ? "Defisit" : "Surplus"}</dt><dd>{rupiah.format(home.summary.surplus)}</dd>
+                  <dd className="finance-period-explanation">Pemasukan dikurangi pengeluaran, mencakup sisa kas dan alokasi investasi</dd>
                 </div>
+                <div><dt>Sisa kas</dt><dd>{rupiah.format(home.summary.remaining)}</dd></div>
                 <div><dt>Pemasukan</dt><dd>{rupiah.format(home.summary.income)}</dd></div>
                 <div><dt>Pengeluaran</dt><dd>{rupiah.format(home.summary.expense)}</dd></div>
                 <div><dt>Alokasi investasi</dt><dd>{rupiah.format(home.summary.allocation)}</dd></div>

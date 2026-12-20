@@ -83,6 +83,7 @@ export async function financeSummary(client: PoolClient, userId: string, range?:
   const assets = await listAssets(client, userId);
   const investment = assets.reduce((sum, asset) => sum + (asset.value_idr ?? 0), 0);
   const total = totals.cash + investment;
-  const remaining = totals.income - totals.expense - totals.allocation;
-  return { ...totals, today, start, end, until, through, remaining, investment, total, assets, missing: assets.filter((asset) => asset.value_idr === null).length };
+  const surplus = totals.income - totals.expense;
+  const remaining = surplus - totals.allocation;
+  return { ...totals, today, start, end, until, through, surplus, remaining, investment, total, assets, missing: assets.filter((asset) => asset.value_idr === null).length };
 }

@@ -149,12 +149,11 @@
 .finance-asset-picker input { flex: none; margin: 0; padding: 0; width: 20px; min-height: 20px; height: 20px; }
 .finance-asset-picker small { display: block; font-weight: 400; color: var(--muted); }
 @media (min-width: 640px) {
-  .finance-period-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .finance-period-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .finance-period-remaining { grid-column: 1 / -1; }
 }
 @media (min-width: 1000px) {
-  .finance-period-summary { grid-template-columns: minmax(240px, 1.6fr) repeat(3, minmax(0, 1fr)); }
-  .finance-period-remaining { grid-column: auto; }
+  .finance-period-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 .finance-feature-list { margin-block: 12px; }
 .finance-feature-list li { min-height: 64px; }
