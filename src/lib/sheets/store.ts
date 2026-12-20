@@ -21,7 +21,7 @@ export async function getConnection(client: PoolClient, userId: string, lock = f
 export async function enqueueSheetTransaction(client: PoolClient, userId: string, id: string, allowInsert: boolean) {
   const queued = await client.query(
     `INSERT INTO public.google_sheet_jobs (user_id, transaction_id, allow_insert)
-     SELECT user_id, $2, $3 FROM public.google_sheet_connections WHERE user_id = $1 AND active
+     SELECT user_id, $2, $3 FROM public.google_sheet_connections WHERE user_id = $1 AND spreadsheet_id IS NOT NULL
      ON CONFLICT (user_id, transaction_id) DO UPDATE SET
        revision = gen_random_uuid(), status = 'pending', error = NULL, attempts = 0, next_attempt_at = now(),
        allow_insert = google_sheet_jobs.allow_insert OR excluded.allow_insert,

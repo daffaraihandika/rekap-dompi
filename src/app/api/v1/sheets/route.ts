@@ -1,22 +1,22 @@
-import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ApiError, ok, readJson } from "@/lib/api";
 import { authenticatedApi } from "@/lib/auth/guard";
 import { withUserDatabase } from "@/lib/db";
 import { lockFinance } from "@/lib/finance/accounts";
 import { financePeriod } from "@/lib/finance/portfolio";
-import { google, googleAccess, googleConfig } from "@/lib/sheets/google";
+import { googleAccess, googleConfig } from "@/lib/sheets/google";
+import { connectSpreadsheet } from "@/lib/sheets/connect";
 import { applySheetChanges, previewSheetChanges } from "@/lib/sheets/changes";
-import { addMetadata, grid, removeMetadata, review, scan, transactionKey, workbook } from "@/lib/sheets/layout";
-import { compareRows } from "@/lib/sheets/matching";
+import { grid, review, scan, transactionKey, workbook } from "@/lib/sheets/layout";
+import { compareRows, linkSheetMatches } from "@/lib/sheets/matching";
 import { suggestSheetPeriods } from "@/lib/sheets/periods";
 import { scheduleSheetSync } from "@/lib/sheets/schedule";
-import { enqueueSheetLink, getConnection, saveSheetSnapshots, sheetTransactions } from "@/lib/sheets/store";
-import { receipt } from "@/lib/sheets/sync";
+import { enqueueSheetLink, getConnection, sheetTransactions } from "@/lib/sheets/store";
 
 const input = z.discriminatedUnion("action", [
   z.object({ action: z.literal("picker") }),
   z.object({ action: z.literal("select"), id: z.string().regex(/^[\w-]{10,150}$/) }),
+  z.object({ action: z.literal("connect"), id: z.string().regex(/^[\w-]{10,150}$/) }),
   z.object({ action: z.literal("configure"),
     periodDay: z.number().int().min(1).max(31),
     periods: z.record(z.iso.date(), z.number().int().nonnegative()) }),
@@ -59,6 +59,7 @@ export const POST = authenticatedApi(async (request, { user }) => {
     if (!connection) throw new ApiError(409, "GOOGLE_AUTH_REQUIRED", "Hubungkan akun Google terlebih dahulu.");
 
     if (command.action === "retry") {
+      if (!connection.active) throw review("Aktifkan sinkronisasi terlebih dahulu agar antrean dapat diproses.");
       await client.query(
         "UPDATE public.google_sheet_jobs SET status = 'pending', attempts = 0, next_attempt_at = now(), error = NULL WHERE user_id = $1",
         [user.id],
@@ -72,7 +73,7 @@ export const POST = authenticatedApi(async (request, { user }) => {
       return ok({ access, apiKey, projectNumber });
     }
 
-    if (command.action === "select") {
+    if (command.action === "select" || command.action === "connect") {
       if (connection.spreadsheet_id && connection.spreadsheet_id !== command.id) {
         throw review("Putuskan koneksi ke spreadsheet lama sebelum memilih file lain.");
       }
@@ -92,6 +93,10 @@ export const POST = authenticatedApi(async (request, { user }) => {
       );
       const saved = Object.fromEntries(Object.entries(connection.periods)
         .filter(([, sheetId]) => book.tabs.some((tab) => tab.sheetId === sheetId)));
+      if (command.action === "connect") {
+        return ok(await connectSpreadsheet(client, user.id, access,
+          { ...connection, spreadsheet_id: command.id, title: book.title }, book, profile.period_start_day));
+      }
       return ok({ ...book, suggestion: suggestSheetPeriods(book.tabs, profile.period_start_day, saved) });
     }
 
@@ -156,21 +161,11 @@ export const POST = authenticatedApi(async (request, { user }) => {
     }
 
     if (command.digest !== comparison.digest) throw review("Pratinjau sudah berubah. Muat ulang sebelum menautkan.");
-    for (let index = 0; index < comparison.matches.length; index += 100) {
-      const batch = comparison.matches.slice(index, index + 100);
-      const requests = batch.flatMap(({ transaction, row }) => [
-        ...row.staleMetadataIds.map(removeMetadata),
-        addMetadata(row.sheetId, row.row, transactionKey(transaction.id), receipt(randomUUID(), row.snapshot)),
-      ]);
-      await google(access, id + ":batchUpdate", { requests });
-      await saveSheetSnapshots(client, user.id, batch.map(({ transaction, row }) => ({
-        transactionId: transaction.id, sheetId: row.sheetId, snapshot: row.snapshot,
-      })));
-    }
+    await linkSheetMatches(client, user.id, access, id, comparison.matches);
     return ok({ linked: comparison.matches.length });
   });
   if (command.action === "pair") scheduleSheetSync(user.id, command.id);
-  if (command.action === "retry" || command.action === "activate") scheduleSheetSync(user.id);
+  if (command.action === "retry" || command.action === "activate" || command.action === "connect") scheduleSheetSync(user.id, undefined, 100);
   if (command.action === "apply-changes") scheduleSheetSync(user.id, undefined, command.tokens.length);
   return response;
 });

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { FinanceDeleteDialog } from "@/components/finance-actions";
+import { AppTopbar } from "@/components/app-topbar";
 import type { SheetChange } from "@/lib/sheets/changes";
 
 const endpoint = "/api/v1/sheets";
@@ -74,6 +75,7 @@ export function SheetsView({ imported, oauthFailed }: { imported: boolean; oauth
   const [busy, setBusy] = useState(false);
   const [disconnect, setDisconnect] = useState(false);
   const [periodDay, setPeriodDay] = useState(1);
+  const [advanced, setAdvanced] = useState(false);
   const [changes, setChanges] = useState<SheetChange[]>();
   const [selection, setSelection] = useState<string[]>([]);
   const [visibleChanges, setVisibleChanges] = useState(25);
@@ -112,6 +114,17 @@ export function SheetsView({ imported, oauthFailed }: { imported: boolean; oauth
     setSelection([]);
   }
 
+  async function connectFile(id: string) {
+    const result = await request<{ periods: number; linked: number; needsReview: number }>(endpoint, { action: "connect", id });
+    setStatus(await request<Status>(endpoint));
+    setPreview(undefined);
+    setChanges(undefined);
+    setSelection([]);
+    setNotice("Spreadsheet terhubung. " + result.periods + " periode dikenali" +
+      (result.linked ? " dan " + result.linked + " transaksi dipasangkan" : "") +
+      (result.needsReview ? ". " + result.needsReview + " transaksi belum dapat dipasangkan. Detail tersedia di Pengaturan lanjutan." : "."));
+  }
+
   async function checkChanges() {
     setChanges(await request<SheetChange[]>(endpoint, { action: "preview-changes" }));
     setSelection([]);
@@ -144,7 +157,7 @@ export function SheetsView({ imported, oauthFailed }: { imported: boolean; oauth
       .setAppId(data.projectNumber).setDeveloperKey(data.apiKey).setOAuthToken(data.access).setOrigin(window.location.origin)
       .setCallback((result) => {
         const chosen = result.docs?.[0]?.id;
-        if (result.action === "picked" && chosen) void run(() => selectFile(chosen));
+        if (result.action === "picked" && chosen) void run(() => connectFile(chosen));
       }).build().setVisible(true);
   }
 
@@ -156,14 +169,7 @@ export function SheetsView({ imported, oauthFailed }: { imported: boolean; oauth
   ] : [];
   const removals = changes?.filter((change) => change.kind === "missing" && selection.includes(change.token)).length ?? 0;
 
-  return <main className="finance-main finance-feature sheets-page">
-    <nav className="finance-feature-nav" aria-label="Navigasi">
-      {/* Reload the document when leaving the Google Picker page. */}
-      {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-      <a href="/beranda">Beranda</a>
-      {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-      <a href="/akun">Akun saya</a>
-    </nav>
+  return <><AppTopbar /><main className="finance-main finance-feature sheets-page">
     <h1>Google Sheets</h1>
     {imported && <p role="status">Impor selesai. Hubungkan spreadsheet asal untuk menyinkronkan transaksi.</p>}
     {error && <p className="notice-error" role="alert">{error}</p>}
@@ -177,17 +183,33 @@ export function SheetsView({ imported, oauthFailed }: { imported: boolean; oauth
         <p role="status">{!status.authorized ? "Belum terhubung" : status.active
           ? status.jobs?.some((job) => job.status === "review") ? "Perlu ditinjau"
             : status.jobs?.length ? "Menunggu sinkronisasi" : "Tersinkron"
-          : "Menunggu pengaturan"}</p>
+          : Object.keys(status.periods ?? {}).length ? "Sinkronisasi belum aktif" : "Menunggu pengaturan"}</p>
+        {status.id && !status.active && <p className="hint">
+          Hubungkan untuk menyiapkan periode dan transaksi secara otomatis
+        </p>}
         {status.lastSyncedAt && <p className="hint">Sinkron terakhir {new Date(status.lastSyncedAt).toLocaleString("id-ID")}</p>}
         <div className="finance-feature-toolbar">
-          <button className={status.authorized ? "finance-outline" : "primary-button"} disabled={busy} onClick={() => run(async () => {
+          {status.id && !status.active && <button className="primary-button"
+            disabled={busy} onClick={() => run(() => connectFile(status.id!))}>Hubungkan dan sinkronkan</button>}
+          {!status.authorized && <button className="primary-button" disabled={busy} onClick={() => run(async () => {
             window.location.assign((await request<{ url: string }>(endpoint + "/oauth", {})).url);
-          })}>{status.authorized ? "Otorisasi ulang Google" : "Hubungkan akun Google"}</button>
-          {status.authorized && <button className="finance-outline" disabled={busy} onClick={() => run(
-            () => status.id ? selectFile(status.id) : pick(),
-          )}>{status.id ? "Atur tab dan periode" : "Pilih spreadsheet"}</button>}
-          {status.authorized && <button className="finance-outline" disabled={busy} onClick={() => setDisconnect(true)}>Putuskan koneksi</button>}
+          })}>Hubungkan Google Sheets</button>}
+          {status.authorized && !status.id && <button className="primary-button" disabled={busy}
+            onClick={() => run(pick)}>Pilih spreadsheet dan hubungkan</button>}
         </div>
+        {status.authorized && <details onToggle={(event) => setAdvanced(event.currentTarget.open)}>
+          <summary>Pengaturan lanjutan</summary>
+          <div className="finance-feature-toolbar">
+            <button className="finance-outline" disabled={busy} onClick={() => run(async () => {
+              window.location.assign((await request<{ url: string }>(endpoint + "/oauth", {})).url);
+            })}>Otorisasi ulang Google</button>
+            {status.id && <button className="finance-outline" disabled={busy}
+              onClick={() => run(() => connectFile(status.id!))}>Periksa dan hubungkan ulang</button>}
+            {status.id && <button className="finance-outline" disabled={busy}
+              onClick={() => run(() => selectFile(status.id!))}>Atur tab dan periode</button>}
+            <button className="finance-outline" disabled={busy} onClick={() => setDisconnect(true)}>Putuskan koneksi</button>
+          </div>
+        </details>}
         {disconnect && <div className="finance-feature-toolbar">
           <p>Putuskan koneksi dan batalkan semua perubahan yang menunggu?</p>
           <button className="finance-outline" disabled={busy} onClick={() => setDisconnect(false)}>Batal</button>
@@ -199,7 +221,7 @@ export function SheetsView({ imported, oauthFailed }: { imported: boolean; oauth
         </div>}
       </section>
 
-      {!!tabs.length && <form className="finance-feature-panel finance-form sheets-form" onSubmit={(event) => {
+      {advanced && !!tabs.length && <form className="finance-feature-panel finance-form sheets-form" onSubmit={(event) => {
         event.preventDefault();
         void run(async () => {
           const selected = Object.entries(periods).filter(([, date]) => date);
@@ -263,7 +285,7 @@ export function SheetsView({ imported, oauthFailed }: { imported: boolean; oauth
         description="Pastikan barisnya memang dihapus dari Google Sheets. Perubahan lain yang dipilih juga akan diterapkan."
         busy={busy} error={error} cancel={() => setConfirmDeletion(false)} confirm={() => run(() => applyChanges(true))} />}
 
-      {!!Object.keys(status.periods ?? {}).length && <section className="finance-feature-panel" aria-labelledby="sheets-match">
+      {advanced && !!Object.keys(status.periods ?? {}).length && <section className="finance-feature-panel" aria-labelledby="sheets-match">
         <h2 id="sheets-match">Penautan transaksi</h2>
         <div className="finance-feature-toolbar">
           <button className="finance-outline" disabled={busy} onClick={() => run(async () => {
@@ -328,5 +350,5 @@ export function SheetsView({ imported, oauthFailed }: { imported: boolean; oauth
         </div>
       </section>}
     </div>}
-  </main>;
+  </main></>;
 }
